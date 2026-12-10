@@ -6,8 +6,8 @@ import pytest
 from voiceops.domain.events import CallStatus, EventType
 from voiceops.providers import retell, synthetic
 from voiceops.providers.base import WebhookRejected
-from voiceops.providers.retell import RetellProvider
 from voiceops.providers.generic import GenericWebhookProvider
+from voiceops.providers.retell import RetellProvider
 from voiceops.providers.synthetic import SyntheticProvider
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)

@@ -62,7 +62,7 @@ class JsonFormatter(logging.Formatter):
             if span_ctx.is_valid:
                 payload["trace_id"] = format(span_ctx.trace_id, "032x")
                 payload["span_id"] = format(span_ctx.span_id, "016x")
-        except Exception:  # pragma: no cover - tracing is optional
+        except Exception:  # noqa: S110 # pragma: no cover - tracing is optional and must never break logging
             pass
         for k, v in record.__dict__.items():
             if k not in _RESERVED and not k.startswith("_"):

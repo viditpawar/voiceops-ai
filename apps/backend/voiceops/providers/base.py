@@ -35,6 +35,8 @@ class WebhookRejected(Exception):
 
 class BaseVoiceProvider(ABC):
     name: str
+    # Status returned on success. Some providers (e.g. Retell) document an empty 2xx body.
+    ack_status_code: int = 202
 
     @abstractmethod
     def verify(self, headers: Mapping[str, str], body: bytes, client_ip: str | None, now: datetime) -> None:

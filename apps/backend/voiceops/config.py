@@ -13,8 +13,8 @@ from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Well-known development values. Production startup refuses them.
-DEV_ADMIN_TOKEN = "local-dev-admin-token-change-me"
-DEV_SYNTHETIC_SECRET = "local-dev-synthetic-webhook-secret"
+DEV_ADMIN_TOKEN = "local-dev-admin-token-change-me"  # noqa: S105 - refused in production
+DEV_SYNTHETIC_SECRET = "local-dev-synthetic-webhook-secret"  # noqa: S105 - refused in production
 
 
 class Settings(BaseSettings):
@@ -119,7 +119,8 @@ class Settings(BaseSettings):
                 self.synthetic_webhook_secret.get_secret_value() == DEV_SYNTHETIC_SECRET
             ):
                 raise ValueError(
-                    "SYNTHETIC_WEBHOOK_SECRET must be changed (or synthetic removed from ENABLED_PROVIDERS) in production"
+                    "SYNTHETIC_WEBHOOK_SECRET must be changed "
+                    "(or synthetic removed from ENABLED_PROVIDERS) in production"
                 )
             if "*" in self.cors_origins:
                 raise ValueError("Wildcard CORS origins are not allowed in production")

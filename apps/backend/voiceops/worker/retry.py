@@ -1,0 +1,62 @@
+from __future__ import annotations
+
+import random
+import threading
+import time
+from dataclasses import dataclass, field
+
+
+def backoff_seconds(attempt: int, base: float, cap: float, rng: random.Random | None = None) -> int:
+    """Exponential backoff with *full jitter* (AWS Architecture Blog, 2015):
+    sleep = uniform(0, min(cap, base * 2**(attempt-1))), floored at 1 s because the delay
+    is applied as an SQS visibility timeout (integer seconds)."""
+    r = rng or random
+    ceiling = min(cap, base * (2 ** max(0, attempt - 1)))
+    return max(1, round(r.uniform(0, ceiling)))
+
+
+@dataclass
+class CircuitBreaker:
+    """Pauses polling after consecutive infrastructure failures, so a database outage does
+    not burn every queued message's attempt budget and flood the DLQ.
+
+    closed -> (threshold consecutive infra failures) -> open (no polling for `pause`)
+    open -> (pause elapsed) -> half_open (one message at a time)
+    half_open -> success -> closed | failure -> open (pause doubles, capped)
+    """
+
+    threshold: int = 5
+    base_pause: float = 15.0
+    max_pause: float = 120.0
+    _failures: int = 0
+    _opened_until: float = 0.0
+    _pause: float = 0.0
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    @property
+    def state(self) -> str:
+        with self._lock:
+            if self._opened_until == 0.0:
+                return "closed"
+            return "open" if time.monotonic() < self._opened_until else "half_open"
+
+    def seconds_until_half_open(self) -> float:
+        with self._lock:
+            return max(0.0, self._opened_until - time.monotonic())
+
+    def record_success(self) -> None:
+        with self._lock:
+            self._failures = 0
+            self._opened_until = 0.0
+            self._pause = 0.0
+
+    def record_failure(self) -> bool:
+        """Returns True if this failure opened (or re-opened) the circuit."""
+        with self._lock:
+            self._failures += 1
+            half_open = self._opened_until != 0.0 and time.monotonic() >= self._opened_until
+            if half_open or self._failures >= self.threshold:
+                self._pause = min(self.max_pause, self._pause * 2 if self._pause else self.base_pause)
+                self._opened_until = time.monotonic() + self._pause
+                return True
+            return False

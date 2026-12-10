@@ -141,9 +141,7 @@ class GenericWebhookProvider(BaseVoiceProvider):
         try:
             hook = GenericWebhook.model_validate(raw)
         except ValidationError as exc:
-            raise WebhookRejected(
-                422, "invalid_payload", "Payload failed schema validation", safe_errors(exc)
-            ) from exc
+            raise WebhookRejected(422, "invalid_payload", "Payload failed schema validation", safe_errors(exc)) from exc
         call = hook.call
         label = self.provenance_label
         prov: dict[str, Provenance] = {"occurred_at": label}
