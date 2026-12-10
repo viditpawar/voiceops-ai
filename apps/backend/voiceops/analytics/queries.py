@@ -788,6 +788,7 @@ def processing_stats(s: Session, now: datetime, window_minutes: int = 60) -> dic
     replays = s.execute(select(ReplayRun).order_by(ReplayRun.created_at.desc()).limit(10)).scalars().all()
     health = pipeline_health(s, start, now)
     return {
+        "generated_at": now,
         "window_minutes": window_minutes,
         "totals": health,
         "throughput_per_minute": [{"minute": r.minute, "events": int(r.n)} for r in throughput],

@@ -52,6 +52,13 @@ export function fmtUsd(cents: N, opts: { precise?: boolean } = {}): string {
   });
 }
 
+/** Axis tick for a ratio: whole percents, one decimal only where the value needs it. */
+export function fmtPctTick(v: N): string {
+  if (!isNum(v)) return NONE;
+  const pct = v * 100;
+  return `${Number.isInteger(Math.round(pct * 10) / 10) ? pct.toFixed(0) : pct.toFixed(1)}%`;
+}
+
 export function fmtRate(v: N, digits = 2): string {
   return isNum(v) ? `${v.toFixed(digits)}×` : NONE;
 }

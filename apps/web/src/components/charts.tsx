@@ -141,7 +141,7 @@ export function Chart(props: ChartProps) {
           tickFormatter={formatX}
           tickLine={false}
           axisLine={false}
-          width={130}
+          width={150}
         />,
       ]
     : [
@@ -206,7 +206,7 @@ export function Chart(props: ChartProps) {
         {series.map((s) => (
           <Line
             key={s.key}
-            type="monotone"
+            type="linear"
             dataKey={s.key}
             name={s.label}
             stroke={s.color}
@@ -226,7 +226,7 @@ export function Chart(props: ChartProps) {
         {series.map((s) => (
           <Area
             key={s.key}
-            type="monotone"
+            type="linear"
             dataKey={s.key}
             name={s.label}
             stackId={stacked ? "a" : undefined}

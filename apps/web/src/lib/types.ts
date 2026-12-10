@@ -191,6 +191,7 @@ export interface WorkerInfo {
 }
 
 export interface ProcessingStats {
+  generated_at: string;
   window_minutes: number;
   totals: ProcessingTotals;
   throughput_per_minute: { minute: string; events: number }[];

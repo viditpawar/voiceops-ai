@@ -36,16 +36,20 @@ export function useFilters() {
   const agentParam = params.get("agent");
   const agent = agentParam && UUID.test(agentParam) ? agentParam : null;
 
-  const setParam = (key: string, value: string | null) => {
+  /** Applies several URL param changes at once; any change other than `page` resets paging. */
+  const setParams = (updates: Record<string, string | null>) => {
     const next = new URLSearchParams(params.toString());
-    if (value) next.set(key, value);
-    else next.delete(key);
-    if (key !== "page") next.delete("page");
+    for (const [key, value] of Object.entries(updates)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    if (!("page" in updates)) next.delete("page");
     const s = next.toString();
     router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false });
   };
+  const setParam = (key: string, value: string | null) => setParams({ [key]: value });
 
   // Floored to the minute, so SWR keys (strings) change at most once a minute.
   const query = { from: rangeStart(range), agent_id: agent };
-  return { range, agent, query, params, setParam };
+  return { range, agent, query, params, setParam, setParams };
 }
