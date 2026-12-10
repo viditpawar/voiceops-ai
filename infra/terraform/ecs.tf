@@ -45,6 +45,7 @@ locals {
   backend_secrets = [
     { name = "DATABASE_URL", valueFrom = aws_secretsmanager_secret.app["database-url"].arn },
     { name = "ADMIN_API_TOKEN", valueFrom = aws_secretsmanager_secret.app["admin-api-token"].arn },
+    { name = "READ_API_TOKEN", valueFrom = aws_secretsmanager_secret.app["read-api-token"].arn },
     { name = "GENERIC_WEBHOOK_SECRET", valueFrom = aws_secretsmanager_secret.app["generic-webhook-secret"].arn },
     { name = "SYNTHETIC_WEBHOOK_SECRET", valueFrom = aws_secretsmanager_secret.app["synthetic-webhook-secret"].arn },
   ]
@@ -248,6 +249,7 @@ resource "aws_ecs_task_definition" "web" {
     ]
     secrets = [
       { name = "ADMIN_API_TOKEN", valueFrom = aws_secretsmanager_secret.app["admin-api-token"].arn },
+      { name = "READ_API_TOKEN", valueFrom = aws_secretsmanager_secret.app["read-api-token"].arn },
       { name = "DASHBOARD_PASSWORD", valueFrom = aws_secretsmanager_secret.app["dashboard-password"].arn },
       { name = "DASHBOARD_SESSION_SECRET", valueFrom = aws_secretsmanager_secret.app["dashboard-session-secret"].arn },
     ]

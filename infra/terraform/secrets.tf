@@ -5,6 +5,7 @@
 locals {
   generated_secrets = toset([
     "admin-api-token",
+    "read-api-token",
     "generic-webhook-secret",
     "synthetic-webhook-secret",
     "dashboard-password",

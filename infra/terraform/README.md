@@ -15,7 +15,7 @@ resources (NAT gateway, RDS, Fargate tasks, ALB, CloudWatch).
 | Queueing | SQS events queue and dead-letter queue (SSE, TLS-only policy, redrive after 8 receives) |
 | Database | RDS PostgreSQL 17, encrypted, private, `rds.force_ssl`, Performance Insights, deletion protection |
 | Images | ECR repositories `backend` and `web` (immutable tags, scan on push, lifecycle cleanup) |
-| Secrets | Secrets Manager entries for the admin token, webhook secrets, dashboard password and session secret, and the database URL |
+| Secrets | Secrets Manager entries for the admin and read API tokens, webhook secrets, dashboard password and session secret, and the database URL |
 | Scaling | API: target tracking on CPU. Worker: step scaling on queue backlog |
 | Alarms | DLQ not empty, oldest event older than 5 min, API 5xx, no healthy targets, DB CPU, DB free storage. All go to an SNS topic, with an optional email subscription |
 
