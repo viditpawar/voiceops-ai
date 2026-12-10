@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     worker_metrics_port: int = 9101
     worker_circuit_breaker_threshold: int = 5
     worker_circuit_breaker_pause_seconds: float = 15.0
+    worker_circuit_breaker_max_pause_seconds: float = 60.0
     worker_shutdown_grace_seconds: float = 25.0
     worker_heartbeat_seconds: float = 10.0
 

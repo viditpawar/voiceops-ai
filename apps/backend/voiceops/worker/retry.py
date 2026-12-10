@@ -28,7 +28,7 @@ class CircuitBreaker:
 
     threshold: int = 5
     base_pause: float = 15.0
-    max_pause: float = 120.0
+    max_pause: float = 60.0
     _failures: int = 0
     _opened_until: float = 0.0
     _pause: float = 0.0
@@ -53,12 +53,21 @@ class CircuitBreaker:
             self._pause = 0.0
 
     def record_failure(self) -> bool:
-        """Returns True if this failure opened (or re-opened) the circuit."""
+        """Returns True if this failure opened (or re-opened) the circuit.
+
+        Failures reported while the circuit is already open come from messages that were
+        in flight when it opened; they must not extend or double the pause, or a burst of
+        them would push the next probe out to ``max_pause`` long after the dependency
+        recovered.
+        """
         with self._lock:
+            now = self.clock()
+            if self._opened_until != 0.0 and now < self._opened_until:
+                return False
             self._failures += 1
-            half_open = self._opened_until != 0.0 and self.clock() >= self._opened_until
+            half_open = self._opened_until != 0.0
             if half_open or self._failures >= self.threshold:
                 self._pause = min(self.max_pause, self._pause * 2 if self._pause else self.base_pause)
-                self._opened_until = self.clock() + self._pause
+                self._opened_until = now + self._pause
                 return True
             return False

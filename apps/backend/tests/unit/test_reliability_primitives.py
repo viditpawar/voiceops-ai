@@ -42,6 +42,31 @@ def test_circuit_breaker_opens_half_opens_and_closes():
     assert cb.state == "closed"
 
 
+def test_failures_while_open_do_not_extend_the_pause():
+    """Regression: in-flight messages failing after the circuit opened, or several
+    concurrent failures during a half-open probe, used to double the pause once each
+    (30 -> 60 -> 120 s within a millisecond), delaying recovery long after the database
+    was back. Found in a real PostgreSQL outage drill."""
+    now = [0.0]
+    cb = CircuitBreaker(threshold=2, base_pause=15.0, max_pause=60.0, clock=lambda: now[0])
+    cb.record_failure()
+    assert cb.record_failure()
+    for _ in range(10):  # stragglers that were already in flight
+        assert not cb.record_failure()
+    assert cb.seconds_until_half_open() == pytest.approx(15.0)
+    now[0] += 15.0
+    assert cb.state == "half_open"
+    assert cb.record_failure()  # the probe fails: one doubling
+    assert not cb.record_failure()  # concurrent failure in the same instant: no further doubling
+    assert not cb.record_failure()
+    assert cb.seconds_until_half_open() == pytest.approx(30.0)
+    now[0] += 30.0
+    assert cb.record_failure()
+    now[0] += 60.0
+    assert cb.record_failure()
+    assert cb.seconds_until_half_open() == pytest.approx(60.0)  # capped
+
+
 def test_success_resets_failure_count():
     cb = CircuitBreaker(threshold=2)
     cb.record_failure()

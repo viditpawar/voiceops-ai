@@ -48,6 +48,7 @@ class Worker:
         self.breaker = CircuitBreaker(
             threshold=settings.worker_circuit_breaker_threshold,
             base_pause=settings.worker_circuit_breaker_pause_seconds,
+            max_pause=settings.worker_circuit_breaker_max_pause_seconds,
         )
         self.handler = MessageHandler(
             settings,
