@@ -1,0 +1,7 @@
+# Reviewed false positives (gitleaks fingerprints: commit:file:rule:line).
+# Fake hex dedup key in a log-redaction test.
+778bff2934465e9fbba899e178c9d1eb52b5b09f:apps/backend/tests/unit/test_config_and_logging.py:generic-api-key:65
+# SLO identifier "turn-latency-p95", not a credential.
+d969ed0f6aa1449c0b1d9c5b94880ce825d1d746:apps/backend/voiceops/bootstrap.py:generic-api-key:66
+# Docstring describing the signature scheme; contains no key.
+971a5aeaf5835abd6d5199a449d41236e8c5ed09:apps/backend/voiceops/providers/retell.py:generic-api-key:5
