@@ -20,10 +20,10 @@ DEFAULT_SLOS: list[dict[str, Any]] = [
     },
     {
         "key": "turn-latency",
-        "name": "Turn response latency under 1.5 s",
+        "name": "Turn response latency under 2 s",
         "slo_type": "latency",
         "target": 0.95,
-        "threshold_ms": 1500.0,
+        "threshold_ms": 2000.0,
         "window_days": 7,
     },
 ]

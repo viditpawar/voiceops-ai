@@ -149,7 +149,7 @@ def test_slo_and_error_budget_math(client, dataset):
     assert success["burn_rate"]["1h"] == pytest.approx(0.25 / 0.10)
     assert success["breaches"]  # today is below target
     latency = slos["turn-latency"]
-    under = sum(1 for v in dataset["latency"] if v <= 1500)
+    under = sum(1 for v in dataset["latency"] if v <= latency["threshold_ms"])
     assert latency["good_events"] == under
     assert latency["valid_events"] == len(dataset["latency"])
     assert "Valid events" in latency["definition"]

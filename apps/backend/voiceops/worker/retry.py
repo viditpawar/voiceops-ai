@@ -3,6 +3,7 @@ from __future__ import annotations
 import random
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 
@@ -31,6 +32,7 @@ class CircuitBreaker:
     _failures: int = 0
     _opened_until: float = 0.0
     _pause: float = 0.0
+    clock: Callable[[], float] = time.monotonic
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     @property
@@ -38,11 +40,11 @@ class CircuitBreaker:
         with self._lock:
             if self._opened_until == 0.0:
                 return "closed"
-            return "open" if time.monotonic() < self._opened_until else "half_open"
+            return "open" if self.clock() < self._opened_until else "half_open"
 
     def seconds_until_half_open(self) -> float:
         with self._lock:
-            return max(0.0, self._opened_until - time.monotonic())
+            return max(0.0, self._opened_until - self.clock())
 
     def record_success(self) -> None:
         with self._lock:
@@ -54,9 +56,9 @@ class CircuitBreaker:
         """Returns True if this failure opened (or re-opened) the circuit."""
         with self._lock:
             self._failures += 1
-            half_open = self._opened_until != 0.0 and time.monotonic() >= self._opened_until
+            half_open = self._opened_until != 0.0 and self.clock() >= self._opened_until
             if half_open or self._failures >= self.threshold:
                 self._pause = min(self.max_pause, self._pause * 2 if self._pause else self.base_pause)
-                self._opened_until = time.monotonic() + self._pause
+                self._opened_until = self.clock() + self._pause
                 return True
             return False

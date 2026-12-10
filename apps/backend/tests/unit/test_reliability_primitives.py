@@ -1,5 +1,4 @@
 import random
-import time
 
 import pytest
 
@@ -24,18 +23,21 @@ def test_backoff_floor_configurable():
 
 
 def test_circuit_breaker_opens_half_opens_and_closes():
-    cb = CircuitBreaker(threshold=3, base_pause=0.05, max_pause=1.0)
+    now = [100.0]
+    cb = CircuitBreaker(threshold=3, base_pause=5.0, max_pause=60.0, clock=lambda: now[0])
     assert cb.state == "closed"
     assert not cb.record_failure()
     assert not cb.record_failure()
     assert cb.record_failure()
     assert cb.state == "open"
-    time.sleep(0.06)
+    assert cb.seconds_until_half_open() == pytest.approx(5.0)
+    now[0] += 5.0
     assert cb.state == "half_open"
-    assert cb.record_failure()  # failure while half-open re-opens with a longer pause
+    assert cb.record_failure()  # failure while half-open re-opens with a doubled pause
     assert cb.state == "open"
-    assert cb.seconds_until_half_open() > 0.05
-    time.sleep(0.11)
+    assert cb.seconds_until_half_open() == pytest.approx(10.0)
+    now[0] += 10.0
+    assert cb.state == "half_open"
     cb.record_success()
     assert cb.state == "closed"
 
