@@ -86,6 +86,12 @@ describe("misc", () => {
   it("only redirects to same-site paths after login", () => {
     expect(safeNext("/incidents?status=open")).toBe("/incidents?status=open");
     expect(safeNext("//evil.example")).toBe("/");
+    // Regression (engineering review): control characters are stripped by URL parsing,
+    // which turned these into protocol-relative off-site URLs.
+    expect(safeNext("/\t/evil.example")).toBe("/");
+    expect(safeNext("/\n/evil.example/x")).toBe("/");
+    expect(safeNext("/\\evil.example")).toBe("/");
+    expect(safeNext("/calls/abc#timeline")).toBe("/calls/abc#timeline");
     expect(safeNext("/\\evil.example")).toBe("/");
     expect(safeNext("https://evil.example")).toBe("/");
     expect(safeNext(null)).toBe("/");

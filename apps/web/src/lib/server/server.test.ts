@@ -112,3 +112,23 @@ describe("server config", () => {
     expect(loadServerConfig({ ...password, NODE_ENV: "development" }).secureCookies).toBe(false);
   });
 });
+
+describe("readBodyLimited", () => {
+  const req = (body: string, headers: Record<string, string> = {}) =>
+    new Request("http://x/", { method: "POST", body, headers });
+
+  it("returns the body when within the limit", async () => {
+    const { readBodyLimited } = await import("./body");
+    expect(await readBodyLimited(req('{"a":1}'), 64)).toBe('{"a":1}');
+  });
+
+  it("rejects by declared length before reading", async () => {
+    const { readBodyLimited } = await import("./body");
+    expect(await readBodyLimited(req("x", { "content-length": "100000" }), 64)).toBeNull();
+  });
+
+  it("rejects while streaming when the declared length is absent or wrong", async () => {
+    const { readBodyLimited } = await import("./body");
+    expect(await readBodyLimited(req("y".repeat(200)), 64)).toBeNull();
+  });
+});

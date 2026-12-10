@@ -5,10 +5,21 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { type FormEvent, useState } from "react";
 import { Button, Input } from "@/components/ui";
 
-/** Only same-site relative paths are accepted as a post-login destination. */
+/**
+ * Only same-origin paths are accepted as a post-login destination. The value is resolved the
+ * way the browser will resolve it (URL parsing strips tabs and newlines, so "/\t/evil.example"
+ * becomes "//evil.example"), and rejected unless it stays on this origin.
+ */
 export function safeNext(next: string | null): string {
-  if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return "/";
-  return next;
+  if (!next || !next.startsWith("/")) return "/";
+  const base = "http://dashboard.invalid";
+  try {
+    const url = new URL(next, base);
+    if (url.origin !== base) return "/";
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return "/";
+  }
 }
 
 export function LoginForm() {

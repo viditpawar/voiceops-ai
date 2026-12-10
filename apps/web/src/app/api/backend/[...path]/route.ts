@@ -1,4 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { readBodyLimited } from "@/lib/server/body";
 import { isSameOrigin, matchRoute, pathKnown } from "@/lib/server/allowlist";
 import { currentOperator } from "@/lib/server/auth";
 import { ConfigError, serverConfig } from "@/lib/server/config";
@@ -62,8 +63,9 @@ async function handle(request: NextRequest, ctx: RouteContext<"/api/backend/[...
     if (!type.startsWith("application/json")) {
       return error(415, "unsupported_media_type", "Expected application/json");
     }
-    body = await request.text();
-    if (Buffer.byteLength(body) > MAX_BODY_BYTES) return error(413, "payload_too_large", "Request body too large");
+    const text = await readBodyLimited(request, MAX_BODY_BYTES);
+    if (text === null) return error(413, "payload_too_large", "Request body too large");
+    body = text;
     headers.set("Content-Type", "application/json");
   }
 

@@ -1,10 +1,12 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { readBodyLimited } from "@/lib/server/body";
 import { isSameOrigin } from "@/lib/server/allowlist";
 import { currentOperator } from "@/lib/server/auth";
 import { ConfigError, serverConfig } from "@/lib/server/config";
 import { createSessionToken, LoginLimiter, SESSION_COOKIE, safeEqual } from "@/lib/server/session";
 
 const limiter = new LoginLimiter();
+const MAX_LOGIN_BYTES = 4 * 1024;
 
 function json(body: unknown, status = 200): NextResponse {
   return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -46,15 +48,20 @@ export async function POST(request: NextRequest) {
   if (!limiter.allow(ip)) {
     return json({ error: { code: "rate_limited", message: "Too many attempts; try again in a few minutes" } }, 429);
   }
+  const raw = await readBodyLimited(request, MAX_LOGIN_BYTES);
+  if (raw === null) return json({ error: { code: "payload_too_large", message: "Request body too large" } }, 413);
   let body: { username?: unknown; password?: unknown };
   try {
-    body = await request.json();
+    body = JSON.parse(raw);
   } catch {
     return json({ error: { code: "invalid_body", message: "Expected JSON" } }, 400);
   }
   const username = typeof body.username === "string" ? body.username : "";
   const password = typeof body.password === "string" ? body.password : "";
-  const ok = safeEqual(username, cfg.username) && safeEqual(password, cfg.password ?? "");
+  // Both comparisons always run, so response time doesn't reveal whether the username was right.
+  const userOk = safeEqual(username, cfg.username);
+  const passwordOk = safeEqual(password, cfg.password ?? "");
+  const ok = userOk && passwordOk;
   if (!ok) return json({ error: { code: "invalid_credentials", message: "Invalid username or password" } }, 401);
 
   limiter.reset(ip);
