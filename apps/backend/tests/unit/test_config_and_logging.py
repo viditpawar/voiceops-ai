@@ -75,3 +75,28 @@ def test_redaction_leaves_identifiers_dates_and_counts_intact(text):
 @pytest.mark.parametrize("phone", ["+1 (415) 555-0100", "415-555-0100", "+447911123456", "(415) 555 0100"])
 def test_redaction_masks_phone_numbers(phone):
     assert redact_text(f"caller {phone} hung up") == "caller [REDACTED_PHONE] hung up"
+
+
+def _request(xff: str | None, peer: str = "10.0.1.5"):
+    from starlette.requests import Request
+
+    headers = [(b"x-forwarded-for", xff.encode())] if xff is not None else []
+    return Request({"type": "http", "headers": headers, "client": (peer, 1234)})
+
+
+@pytest.mark.parametrize(
+    ("trust", "xff", "expected"),
+    [
+        (False, "203.0.113.9", "10.0.1.5"),  # header ignored unless trusted
+        (True, None, "10.0.1.5"),
+        (True, "198.51.100.7", "198.51.100.7"),
+        # A client can prepend anything; only the entry the load balancer appended counts.
+        (True, "100.20.5.228, 198.51.100.7", "198.51.100.7"),
+        (True, " , ", "10.0.1.5"),
+    ],
+)
+def test_client_ip_uses_the_proxy_appended_forwarded_for_entry(trust, xff, expected):
+    from voiceops.api.routes.webhooks import client_ip
+
+    settings = Settings(trust_forwarded_for=trust)
+    assert client_ip(_request(xff), settings) == expected

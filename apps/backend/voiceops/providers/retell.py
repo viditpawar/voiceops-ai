@@ -1,6 +1,6 @@
 """Retell AI adapter.
 
-Contract verified against Retell's documentation (see docs/retell-integration.md):
+Contract verified against Retell's documentation (see docs/integrations/retell.md):
   * Header ``X-Retell-Signature: v=<unix ms>,d=<hex>``; digest is
     HMAC-SHA256(key=Retell API key, msg=raw_body + str(timestamp)); the
     timestamp must be within 5 minutes. This mirrors ``retell.lib.webhook_auth``

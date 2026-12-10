@@ -56,10 +56,18 @@ async def read_limited_body(request: Request, limit: int) -> bytes:
 
 
 def client_ip(request: Request, settings: Settings) -> str | None:
+    """Source address of the request.
+
+    With TRUST_FORWARDED_FOR the service must sit behind exactly one proxy (the load
+    balancer). That proxy appends the address it saw, so the *last* X-Forwarded-For entry
+    is the only one a client cannot forge; earlier entries are client-supplied.
+    """
     if settings.trust_forwarded_for:
         fwd = request.headers.get("x-forwarded-for")
         if fwd:
-            return fwd.split(",")[0].strip()
+            last = fwd.rsplit(",", 1)[-1].strip()
+            if last:
+                return last
     return request.client.host if request.client else None
 
 
