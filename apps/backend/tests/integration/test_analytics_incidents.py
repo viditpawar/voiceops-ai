@@ -336,7 +336,11 @@ def test_simulation_lab_disabled_in_production(queue):
     from voiceops.api.main import create_app
 
     s = make_settings(
-        app_env="production", simulation_enabled=None, admin_api_token="p" * 40, synthetic_webhook_secret="s" * 40
+        app_env="production",
+        simulation_enabled=None,
+        admin_api_token="p" * 40,
+        read_api_token="r" * 40,
+        synthetic_webhook_secret="s" * 40,
     )
     assert s.simulation_allowed is False
     with TestClient(create_app(s, queue)) as c:

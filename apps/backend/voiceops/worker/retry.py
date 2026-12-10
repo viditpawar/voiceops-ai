@@ -33,6 +33,7 @@ class CircuitBreaker:
     _opened_until: float = 0.0
     _pause: float = 0.0
     clock: Callable[[], float] = time.monotonic
+    _probe_in_flight: bool = False
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     @property
@@ -46,8 +47,23 @@ class CircuitBreaker:
         with self._lock:
             return max(0.0, self._opened_until - self.clock())
 
+    def try_acquire_probe(self) -> bool:
+        """In half-open state, admit exactly one probe until its result is recorded."""
+        with self._lock:
+            if self._probe_in_flight:
+                return False
+            self._probe_in_flight = True
+            return True
+
+    def release_probe(self) -> None:
+        with self._lock:
+            self._probe_in_flight = False
+
     def record_success(self) -> None:
         with self._lock:
+            if self._opened_until != 0.0 and self.clock() < self._opened_until:
+                return  # work started before the circuit opened is not evidence of recovery
+            self._probe_in_flight = False
             self._failures = 0
             self._opened_until = 0.0
             self._pause = 0.0
@@ -64,6 +80,7 @@ class CircuitBreaker:
             now = self.clock()
             if self._opened_until != 0.0 and now < self._opened_until:
                 return False
+            self._probe_in_flight = False
             self._failures += 1
             half_open = self._opened_until != 0.0
             if half_open or self._failures >= self.threshold:

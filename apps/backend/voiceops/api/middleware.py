@@ -32,7 +32,10 @@ class RequestContextMiddleware:
             return
         headers = dict(scope.get("headers") or [])
         incoming = headers.get(b"x-correlation-id", b"").decode("latin-1")
-        cid = incoming if _CID_RE.match(incoming) else f"req-{uuid.uuid4().hex}"
+        # Must contain a letter: a bare digit string (e.g. a phone number) would otherwise be
+        # logged verbatim, since correlation IDs are deliberately exempt from redaction.
+        valid = _CID_RE.match(incoming) and any(c.isalpha() for c in incoming)
+        cid = incoming if valid else f"req-{uuid.uuid4().hex}"
         token = correlation_id_var.set(cid)
         scope.setdefault("state", {})["correlation_id"] = cid
         started = time.perf_counter()

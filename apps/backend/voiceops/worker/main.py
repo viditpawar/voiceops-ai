@@ -113,17 +113,27 @@ class Worker:
             if state == "open":
                 self.stop_event.wait(min(1.0, self.breaker.seconds_until_half_open()) or 0.2)
                 continue
-            free = self._acquire_slots(1 if state == "half_open" else 10)
+            probing = state == "half_open"
+            if probing and not self.breaker.try_acquire_probe():
+                self.stop_event.wait(0.2)  # the probe is still running
+                continue
+            free = self._acquire_slots(1 if probing else 10)
             if free == 0:
+                if probing:
+                    self.breaker.release_probe()
                 continue
             try:
                 msgs = self.queue.receive(free, self.settings.worker_wait_time_seconds)
             except Exception:
                 log.exception("receive failed")
                 self._release_slots(free)
+                if probing:
+                    self.breaker.release_probe()
                 self.stop_event.wait(2.0)
                 continue
             self._release_slots(free - len(msgs))
+            if probing and not msgs:
+                self.breaker.release_probe()
             for m in msgs:
                 executor.submit(self._run_one, m)
 
@@ -162,6 +172,9 @@ class Worker:
         except Exception:
             log.exception("unhandled error in message handler")
         finally:
+            # Outcomes that say nothing about the dependency (e.g. a poison message) must
+            # still end the probe, or the breaker would wait for a result forever.
+            self.breaker.release_probe()
             with self._lock:
                 self._in_flight -= 1
                 metrics.WORKER_IN_FLIGHT.set(self._in_flight)

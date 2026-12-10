@@ -11,6 +11,7 @@ from typing import Literal
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 # Well-known development values. Production startup refuses them.
 DEV_ADMIN_TOKEN = "local-dev-admin-token-change-me"  # noqa: S105 - refused in production
@@ -26,6 +27,9 @@ class Settings(BaseSettings):
 
     # --- Database ---
     database_url: str = "postgresql+psycopg://voiceops:voiceops@localhost:5432/voiceops"
+    # Optional: injected separately (e.g. an RDS-managed secret) and set on the URL, so the
+    # password never has to be embedded in, or percent-encoded into, DATABASE_URL.
+    database_password: SecretStr | None = None
     db_pool_size: int = 10
     db_statement_timeout_ms: int = 15_000
 
@@ -108,6 +112,13 @@ class Settings(BaseSettings):
         return {p.strip().lower() for p in self.enabled_providers.split(",") if p.strip()}
 
     @property
+    def sqlalchemy_url(self) -> str:
+        if self.database_password is None:
+            return self.database_url
+        url = make_url(self.database_url).set(password=self.database_password.get_secret_value())
+        return url.render_as_string(hide_password=False)
+
+    @property
     def retell_ip_allowlist(self) -> set[str]:
         return {ip.strip() for ip in self.retell_allowed_ips.split(",") if ip.strip()}
 
@@ -126,6 +137,9 @@ class Settings(BaseSettings):
                 )
             if "*" in self.cors_origins:
                 raise ValueError("Wildcard CORS origins are not allowed in production")
+            read = self.read_api_token.get_secret_value() if self.read_api_token else ""
+            if len(read) < 32:
+                raise ValueError("READ_API_TOKEN must be set to a random value of >= 32 chars in production")
         return self
 
 

@@ -78,3 +78,21 @@ def test_success_resets_failure_count():
 @pytest.mark.parametrize("attempt", [0, -1])
 def test_backoff_handles_nonpositive_attempt(attempt):
     assert backoff_seconds(attempt, 2.0, 120.0, random.Random(1)) >= 1
+
+
+def test_half_open_admits_one_probe_and_ignores_stale_successes():
+    """Regression (engineering review): half-open could dispatch several probes, and a
+    success from work started before the circuit opened could close it."""
+    now = [0.0]
+    cb = CircuitBreaker(threshold=1, base_pause=10.0, max_pause=60.0, clock=lambda: now[0])
+    assert cb.record_failure()
+    cb.record_success()  # stale success while open
+    assert cb.state == "open"
+    now[0] += 10.0
+    assert cb.state == "half_open"
+    assert cb.try_acquire_probe()
+    assert not cb.try_acquire_probe()  # second probe refused
+    cb.record_success()  # the probe succeeded
+    assert cb.state == "closed"
+    assert cb.try_acquire_probe()  # flag cleared
+    cb.release_probe()

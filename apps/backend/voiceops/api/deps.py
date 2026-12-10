@@ -16,7 +16,7 @@ from voiceops.config import Settings
 from voiceops.db.session import get_session_factory
 from voiceops.queue.sqs import SqsQueue
 
-_ACTOR_RE = re.compile(r"^[A-Za-z0-9 ._@\-]{1,64}$")
+_ACTOR_RE = re.compile(r"^[A-Za-z0-9 ._@:\-]{1,64}$")
 
 
 def get_settings_dep(request: Request) -> Settings:

@@ -39,6 +39,10 @@ class ConsoleNotifier(Notifier):
         )
 
 
+class NotificationError(Exception):
+    """Delivery failure with a message that is safe to store and display."""
+
+
 class SlackNotifier(Notifier):
     channel = "slack"
 
@@ -52,8 +56,14 @@ class SlackNotifier(Notifier):
             f"{emoji} *{kind.upper()}* [{incident['severity']}] {incident['title']}\n"
             f"metric `{incident['metric']}` = {incident['value']:.4g} (threshold {incident['threshold']:.4g})"
         )
-        resp = httpx.post(self._url, json={"text": text}, timeout=self._timeout)
-        resp.raise_for_status()
+        # Errors are re-raised without the request URL: the incoming-webhook URL is itself the
+        # credential, and delivery errors are stored and shown on the incident timeline.
+        try:
+            resp = httpx.post(self._url, json={"text": text}, timeout=self._timeout)
+        except httpx.HTTPError as exc:
+            raise NotificationError(f"slack: {type(exc).__name__}") from None
+        if resp.status_code >= 400:
+            raise NotificationError(f"slack: HTTP {resp.status_code}")
 
 
 def build_notifiers(settings: Settings) -> list[Notifier]:
