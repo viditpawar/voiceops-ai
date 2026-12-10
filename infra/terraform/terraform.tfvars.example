@@ -1,0 +1,33 @@
+# Copy to terraform.tfvars (git-ignored) and adjust. No secrets belong here: every
+# credential is generated into AWS Secrets Manager by Terraform.
+
+project     = "voiceops"
+environment = "staging"
+aws_region  = "us-east-1"
+
+# ACM certificate for your domain (required for production; HTTP-only without it).
+# certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/00000000-0000-0000-0000-000000000000"
+
+# Restrict who can reach the load balancer if your voice platform publishes source IPs.
+allowed_ingress_cidrs = ["0.0.0.0/0"]
+
+# Immutable image tag pushed to the ECR repositories (e.g. the git commit SHA).
+image_tag = "0000000"
+
+enabled_providers = "generic"
+
+# alarm_email = "oncall@example.com"
+
+db = {
+  instance_class        = "db.t4g.small"
+  allocated_storage     = 20
+  max_allocated_storage = 100
+  multi_az              = false
+  backup_retention_days = 7
+  deletion_protection   = true
+  engine_version        = "17"
+}
+
+tags = {
+  Owner = "platform-team"
+}
