@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     worker_max_attempts: int = 5
     worker_backoff_base_seconds: float = 2.0
     worker_backoff_cap_seconds: float = 120.0
+    worker_backoff_min_seconds: int = 1
     worker_visibility_timeout_seconds: int = 60
     worker_wait_time_seconds: int = 10
     worker_metrics_port: int = 9101

@@ -116,7 +116,11 @@ class MessageHandler:
             if attempt >= self.settings.worker_max_attempts:
                 return self._dead_letter(msg, event, exc, started, is_replay)
             delay = backoff_seconds(
-                attempt, self.settings.worker_backoff_base_seconds, self.settings.worker_backoff_cap_seconds, self.rng
+                attempt,
+                self.settings.worker_backoff_base_seconds,
+                self.settings.worker_backoff_cap_seconds,
+                self.rng,
+                self.settings.worker_backoff_min_seconds,
             )
             try:
                 self.queue.retry_later(msg, delay)
