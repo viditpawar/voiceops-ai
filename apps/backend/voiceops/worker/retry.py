@@ -6,9 +6,7 @@ import time
 from dataclasses import dataclass, field
 
 
-def backoff_seconds(
-    attempt: int, base: float, cap: float, rng: random.Random | None = None, floor: int = 1
-) -> int:
+def backoff_seconds(attempt: int, base: float, cap: float, rng: random.Random | None = None, floor: int = 1) -> int:
     """Exponential backoff with *full jitter* (AWS Architecture Blog, 2015):
     sleep = uniform(0, min(cap, base * 2**(attempt-1))), floored at 1 s because the delay
     is applied as an SQS visibility timeout (integer seconds)."""

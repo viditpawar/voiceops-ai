@@ -35,7 +35,7 @@ def instrument_engine(engine: Any) -> None:
         return
     from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 
-    SQLAlchemyInstrumentor().instrument(engine=engine)
+    SQLAlchemyInstrumentor().instrument(engine=engine)  # type: ignore[no-untyped-call]
 
 
 def inject_context() -> dict[str, str]:

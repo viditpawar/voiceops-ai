@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
-from tests.integration.conftest import ADMIN, Pump, admin_headers, event_payload, post_event
+from tests.integration.conftest import ADMIN, admin_headers, event_payload, post_event
 from voiceops.db.models import Call, CallLatencySample, CostRecord, EventProcessingAttempt, ProviderEvent
 from voiceops.domain.events import NormalizedEvent
 from voiceops.processing.processor import ProcessResult, process_event
@@ -68,8 +68,11 @@ def test_valid_webhook_is_enqueued_processed_and_queryable(client, pump, factory
     [
         (lambda h, b: h.pop("x-voiceops-signature"), 401, "missing_signature"),
         (lambda h, b: h.update({"x-voiceops-signature": "t=1,v1=" + "0" * 64}), 401, "stale_signature"),
-        (lambda h, b: h.update({"x-voiceops-signature": h["x-voiceops-signature"][:-2] + "00"}), 401,
-         "invalid_signature"),
+        (
+            lambda h, b: h.update({"x-voiceops-signature": h["x-voiceops-signature"][:-2] + "00"}),
+            401,
+            "invalid_signature",
+        ),
         (lambda h, b: h.update({"content-type": "text/plain"}), 415, "unsupported_media_type"),
     ],
 )
@@ -77,8 +80,10 @@ def test_rejected_requests_are_never_enqueued(client, queue, mutate, status, cod
     from voiceops.providers.generic import sign
 
     body = json.dumps(event_payload()).encode()
-    headers = {"content-type": "application/json",
-               "x-voiceops-signature": sign(body, "integration-test-secret", int(time.time() * 1000))}
+    headers = {
+        "content-type": "application/json",
+        "x-voiceops-signature": sign(body, "integration-test-secret", int(time.time() * 1000)),
+    }
     mutate(headers, body)
     r = client.post("/webhooks/synthetic", content=body, headers=headers)
     assert r.status_code == status
@@ -115,14 +120,26 @@ def test_unknown_provider_404_and_unconfigured_generic_503(client, settings):
 
 
 def test_retell_adapter_end_to_end(client, pump, factory):
-    body = json.dumps({"event": "call_ended", "call": {
-        "call_id": "retell_call_1", "agent_id": "ag_1", "call_status": "ended", "start_timestamp": 1_700_000_000_000,
-        "end_timestamp": 1_700_000_060_000, "disconnection_reason": "error_llm_websocket_lost_connection",
-        "from_number": "+14155550123", "transcript": "secret words",
-        "call_cost": {"combined_cost": 4.2}}}).encode()
+    body = json.dumps(
+        {
+            "event": "call_ended",
+            "call": {
+                "call_id": "retell_call_1",
+                "agent_id": "ag_1",
+                "call_status": "ended",
+                "start_timestamp": 1_700_000_000_000,
+                "end_timestamp": 1_700_000_060_000,
+                "disconnection_reason": "error_llm_websocket_lost_connection",
+                "from_number": "+14155550123",
+                "transcript": "secret words",
+                "call_cost": {"combined_cost": 4.2},
+            },
+        }
+    ).encode()
     sig = retell.sign(body, "retell-test-key", int(time.time() * 1000))
-    r = client.post("/webhooks/retell", content=body,
-                    headers={"content-type": "application/json", "x-retell-signature": sig})
+    r = client.post(
+        "/webhooks/retell", content=body, headers={"content-type": "application/json", "x-retell-signature": sig}
+    )
     assert r.status_code == 204
     pump.drain()
     with factory() as s:
@@ -211,8 +228,20 @@ def test_concurrent_different_events_for_same_call_serialize(factory):
 
 
 # ------------------------------------------------------------------ ordering
-FINAL_FIELDS = ("status", "outcome", "started_at", "ended_at", "duration_ms", "disconnection_reason",
-                "end_category", "call_successful", "user_sentiment", "analyzed", "e2e_p50_ms", "call_time")
+FINAL_FIELDS = (
+    "status",
+    "outcome",
+    "started_at",
+    "ended_at",
+    "duration_ms",
+    "disconnection_reason",
+    "end_category",
+    "call_successful",
+    "user_sentiment",
+    "analyzed",
+    "e2e_p50_ms",
+    "call_time",
+)
 
 
 def test_all_arrival_orders_converge_to_the_same_state(factory):
@@ -291,9 +320,13 @@ def test_dlq_replay_recovers_after_outage_and_is_idempotent(client, pump, queue,
     # A simulated DB outage exhausts retries -> DLQ.
     until = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
     with factory() as s, s.begin():
-        s.execute(text("INSERT INTO app_settings (key, value) VALUES ('chaos', CAST(:v AS jsonb)) "
-                       "ON CONFLICT (key) DO UPDATE SET value = excluded.value"),
-                  {"v": json.dumps({"db_outage_until": until})})
+        s.execute(
+            text(
+                "INSERT INTO app_settings (key, value) VALUES ('chaos', CAST(:v AS jsonb)) "
+                "ON CONFLICT (key) DO UPDATE SET value = excluded.value"
+            ),
+            {"v": json.dumps({"db_outage_until": until})},
+        )
     p = event_payload("call_ended", cost=5.0)
     post_event(client, p)
     assert pump.drain()[-1].outcome is HandleOutcome.DEAD_LETTERED
@@ -311,8 +344,10 @@ def test_dlq_replay_recovers_after_outage_and_is_idempotent(client, pump, queue,
     assert count(factory, ProviderEvent, ProviderEvent.is_replay.is_(True)) == 1
 
     # Replaying the same event again (e.g. a duplicate left behind by a crash) is a no-op.
-    queue.client.send_message(QueueUrl=queue.dlq_url, MessageBody=normalize(p).model_copy(
-        update={"correlation_id": "corr-dup-replay"}).to_message())
+    queue.client.send_message(
+        QueueUrl=queue.dlq_url,
+        MessageBody=normalize(p).model_copy(update={"correlation_id": "corr-dup-replay"}).to_message(),
+    )
     r = client.post("/api/v1/dlq/replay", json={"all": True}, headers=admin_headers())
     assert len(r.json()["replayed"]) == 1
     assert pump.drain()[-1].outcome is HandleOutcome.DUPLICATE
@@ -353,3 +388,20 @@ def test_unique_dedup_constraint_exists(factory):
         idx = s.execute(text("SELECT indexdef FROM pg_indexes WHERE indexname = 'uq_provider_events_dedup'")).scalar()
     assert "UNIQUE" in idx
     assert uuid.UUID  # keep import used
+
+
+def test_retention_purges_payloads_but_keeps_dedup_keys(settings, factory):
+    from voiceops.maintenance import run_retention
+
+    ev = normalize(event_payload("call_ended"))
+    with factory() as s, s.begin():
+        process_event(s, ev)
+        s.execute(text("UPDATE provider_events SET received_at = now() - interval '90 days'"))
+        s.execute(text("UPDATE event_processing_attempts SET created_at = now() - interval '90 days'"))
+    out = run_retention(settings)
+    assert out == {"payloads_purged": 1, "attempts_deleted": 1}
+    with factory() as s:
+        assert s.execute(select(ProviderEvent.payload)).scalar_one() is None
+    # The dedup key survives, so a very late duplicate is still recognised.
+    with factory() as s, s.begin():
+        assert process_event(s, ev).result is ProcessResult.DUPLICATE

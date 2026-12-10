@@ -54,7 +54,7 @@ class Filters:
         return "hour" if self.end - self.start <= timedelta(days=2) else "day"
 
 
-def _call_where(f: Filters) -> list[ColumnElement[bool]]:
+def call_where(f: Filters) -> list[ColumnElement[bool]]:
     clauses: list[ColumnElement[bool]] = [Call.call_time >= f.start, Call.call_time < f.end]
     if f.agent_id:
         clauses.append(Call.agent_id == f.agent_id)
@@ -71,7 +71,7 @@ def _f(v: Any) -> float | None:
 
 # ----------------------------------------------------------------------------- calls
 def outcome_counts(s: Session, f: Filters) -> dict[str, int]:
-    rows = s.execute(select(Call.outcome, func.count()).where(*_call_where(f)).group_by(Call.outcome)).all()
+    rows = s.execute(select(Call.outcome, func.count()).where(*call_where(f)).group_by(Call.outcome)).all()
     counts = dict.fromkeys(("successful", "unsuccessful", "failed", "not_connected", "in_progress"), 0)
     for outcome, n in rows:
         counts[outcome] = int(n)
@@ -93,7 +93,7 @@ def call_timeseries(s: Session, f: Filters) -> list[dict[str, Any]]:
         func.count().filter(Call.outcome == o).label(o)
         for o in ("successful", "unsuccessful", "failed", "not_connected", "in_progress")
     ]
-    rows = s.execute(select(bucket, *cols).where(*_call_where(f)).group_by(bucket).order_by(bucket)).all()
+    rows = s.execute(select(bucket, *cols).where(*call_where(f)).group_by(bucket).order_by(bucket)).all()
     return [
         {
             "bucket": r.bucket,
@@ -135,7 +135,7 @@ def latency_percentiles(s: Session, f: Filters, component: str = "e2e") -> dict[
         f,
         component,
         *[func.percentile_cont(p).within_group(v).label(f"p{int(p * 100)}") for p in PCTS],
-        func.count().label("count"),
+        func.count().label("n"),
         func.avg(v).label("mean"),
         func.max(v).label("max"),
     )
@@ -147,7 +147,7 @@ def latency_percentiles(s: Session, f: Filters, component: str = "e2e") -> dict[
         "p99": _f(r.p99),
         "mean": _f(r.mean),
         "max": _f(r.max),
-        "count": int(r.count),
+        "count": int(r.n),
     }
 
 
@@ -162,13 +162,13 @@ def latency_timeseries(s: Session, f: Filters, component: str = "e2e") -> list[d
             func.percentile_cont(0.5).within_group(v).label("p50"),
             func.percentile_cont(0.95).within_group(v).label("p95"),
             func.percentile_cont(0.99).within_group(v).label("p99"),
-            func.count().label("count"),
+            func.count().label("n"),
         )
         .group_by(bucket)
         .order_by(bucket)
     )
     return [
-        {"bucket": r.bucket, "p50": _f(r.p50), "p95": _f(r.p95), "p99": _f(r.p99), "count": int(r.count)}
+        {"bucket": r.bucket, "p50": _f(r.p50), "p95": _f(r.p95), "p99": _f(r.p99), "count": int(r.n)}
         for r in s.execute(q).all()
     ]
 
@@ -202,7 +202,7 @@ def agents_summary(s: Session, f: Filters) -> list[dict[str, Any]]:
             func.count().filter(terminal).label("terminal"),
             func.avg(Call.duration_ms).filter(terminal).label("avg_duration_ms"),
         )
-        .where(*_call_where(Filters(f.start, f.end)))
+        .where(*call_where(Filters(f.start, f.end)))
         .group_by(Call.agent_id)
         .subquery()
     )
@@ -275,7 +275,7 @@ def list_calls(
     sort: str = "call_time",
     order: str = "desc",
 ) -> tuple[list[dict[str, Any]], int]:
-    where = _call_where(f)
+    where = call_where(f)
     if status:
         where.append(Call.status == status)
     if outcome:

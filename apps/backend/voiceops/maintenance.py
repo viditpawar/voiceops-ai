@@ -22,19 +22,21 @@ log = logging.getLogger(__name__)
 def run_retention(settings: Settings, now: datetime | None = None) -> dict[str, int]:
     now = now or datetime.now(UTC)
     with session_scope() as s:
-        purged = s.execute(
+        purged_result = s.execute(
             update(ProviderEvent)
             .where(
                 ProviderEvent.received_at < now - timedelta(days=settings.event_retention_days),
                 ProviderEvent.payload.is_not(None),
             )
             .values(payload=None)
-        ).rowcount
-        deleted = s.execute(
+        )
+        deleted_result = s.execute(
             delete(EventProcessingAttempt).where(
                 EventProcessingAttempt.created_at < now - timedelta(days=settings.attempt_retention_days)
             )
-        ).rowcount
+        )
+        purged = int(getattr(purged_result, "rowcount", 0) or 0)
+        deleted = int(getattr(deleted_result, "rowcount", 0) or 0)
     if purged or deleted:
         log.info("retention applied", extra={"payloads_purged": purged, "attempts_deleted": deleted})
-    return {"payloads_purged": purged or 0, "attempts_deleted": deleted or 0}
+    return {"payloads_purged": purged, "attempts_deleted": deleted}

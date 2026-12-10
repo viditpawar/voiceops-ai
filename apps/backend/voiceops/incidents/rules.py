@@ -48,6 +48,7 @@ def call_failure_rate(s: Session, rule: AlertRule, now: datetime, _q: SqsQueue |
     if rule.scope == "per_agent":
         rows = s.execute(
             select(Call.agent_id, Agent.name, failed.label("failed"), func.count().label("n"))
+            .select_from(Call)
             .join(Agent, Agent.id == Call.agent_id)
             .where(*where)
             .group_by(Call.agent_id, Agent.name)
@@ -73,6 +74,7 @@ def call_failure_rate(s: Session, rule: AlertRule, now: datetime, _q: SqsQueue |
     ).all()
     agents = s.execute(
         select(Agent.name, func.count().label("n"))
+        .select_from(Call)
         .join(Agent, Agent.id == Call.agent_id)
         .where(*where, Call.outcome == "failed")
         .group_by(Agent.name)
@@ -106,7 +108,9 @@ def latency_p95_ms(s: Session, rule: AlertRule, now: datetime, _q: SqsQueue | No
     if rule.scope == "per_agent":
         rows = s.execute(
             select(Call.agent_id, Agent.name, p95.label("p95"), func.count().label("n"))
+            .select_from(CallLatencySample)
             .join(Call, Call.id == CallLatencySample.call_id)
+            .select_from(Call)
             .join(Agent, Agent.id == Call.agent_id)
             .where(*where)
             .group_by(Call.agent_id, Agent.name)
@@ -121,7 +125,9 @@ def latency_p95_ms(s: Session, rule: AlertRule, now: datetime, _q: SqsQueue | No
     ).one()
     agents = s.execute(
         select(Agent.name, p95.label("p95"))
+        .select_from(CallLatencySample)
         .join(Call, Call.id == CallLatencySample.call_id)
+        .select_from(Call)
         .join(Agent, Agent.id == Call.agent_id)
         .where(*where)
         .group_by(Agent.name)

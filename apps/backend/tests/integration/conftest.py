@@ -31,9 +31,7 @@ from voiceops.worker.retry import CircuitBreaker
 
 pytestmark = pytest.mark.integration
 
-DB_URL = os.environ.get(
-    "TEST_DATABASE_URL", "postgresql+psycopg://voiceops:voiceops@127.0.0.1:55432/voiceops_test"
-)
+DB_URL = os.environ.get("TEST_DATABASE_URL", "postgresql+psycopg://voiceops:voiceops@127.0.0.1:55432/voiceops_test")
 SQS_URL = os.environ.get("TEST_SQS_ENDPOINT_URL", "http://127.0.0.1:59324")
 SECRET = "integration-test-secret"
 ADMIN = "integration-admin-token"
@@ -72,10 +70,9 @@ def make_settings(**overrides: Any) -> Settings:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def _env() -> Iterator[None]:
+def _env() -> None:
     os.environ.setdefault("AWS_ACCESS_KEY_ID", "test")
     os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "test")
-    yield
 
 
 @pytest.fixture(scope="session")
@@ -119,12 +116,15 @@ def queue(settings: Settings) -> SqsQueue:
 def _drain(q: SqsQueue, url: str) -> None:
     """Delete everything (PurgeQueue is rate-limited to once per 60 s on SQS)."""
     for _ in range(100):
-        msgs = q.client.receive_message(QueueUrl=url, MaxNumberOfMessages=10, WaitTimeSeconds=0,
-                                        VisibilityTimeout=0).get("Messages", [])
+        msgs = q.client.receive_message(
+            QueueUrl=url, MaxNumberOfMessages=10, WaitTimeSeconds=0, VisibilityTimeout=0
+        ).get("Messages", [])
         if not msgs:
             attrs = q.client.get_queue_attributes(QueueUrl=url, AttributeNames=["All"])["Attributes"]
-            if int(attrs.get("ApproximateNumberOfMessagesNotVisible", 0)) == 0 and \
-                    int(attrs.get("ApproximateNumberOfMessagesDelayed", 0)) == 0:
+            if (
+                int(attrs.get("ApproximateNumberOfMessagesNotVisible", 0)) == 0
+                and int(attrs.get("ApproximateNumberOfMessagesDelayed", 0)) == 0
+            ):
                 return
             q.client.purge_queue(QueueUrl=url)
             return
@@ -148,8 +148,13 @@ class Pump:
 
         self.queue = queue
         self.handler = MessageHandler(
-            settings, queue, factory, FaultInjector(True, factory, ttl_seconds=0), CircuitBreaker(threshold=1000),
-            "test-worker", rng=random.Random(1),
+            settings,
+            queue,
+            factory,
+            FaultInjector(True, factory, ttl_seconds=0),
+            CircuitBreaker(threshold=1000),
+            "test-worker",
+            rng=random.Random(1),
         )
         self.results: list[HandleResult] = []
 
@@ -194,22 +199,32 @@ def event_payload(
     ended = ended or datetime.now(UTC)
     started = started or ended - timedelta(seconds=120)
     status = status or ("ongoing" if event_type == "call_started" else "ended")
-    call: dict[str, Any] = {"call_id": call_id, "status": status, "started_at": started.isoformat(),
-                            "call_type": "phone_call", "direction": "inbound"}
+    call: dict[str, Any] = {
+        "call_id": call_id,
+        "status": status,
+        "started_at": started.isoformat(),
+        "call_type": "phone_call",
+        "direction": "inbound",
+    }
     occurred = started
     if event_type != "call_started":
         occurred = ended
-        call.update({"ended_at": ended.isoformat(), "duration_ms": int((ended - started).total_seconds() * 1000),
-                     "end_reason": "caller_hangup" if end_category == "normal" else "llm_timeout",
-                     "end_category": end_category})
+        call.update(
+            {
+                "ended_at": ended.isoformat(),
+                "duration_ms": int((ended - started).total_seconds() * 1000),
+                "end_reason": "caller_hangup" if end_category == "normal" else "llm_timeout",
+                "end_category": end_category,
+            }
+        )
         values = latency if latency is not None else [800.0, 900.0, 1000.0, 1100.0]
-        call["latency_ms"] = {"e2e": {"p50": sorted(values)[len(values) // 2], "values": values}}
+        if values:
+            call["latency_ms"] = {"e2e": {"p50": sorted(values)[len(values) // 2], "values": values}}
         if cost is not None:
             call["cost"] = {"amount_cents": cost, "source": "estimated", "pricing": "test"}
     if event_type == "call_analyzed":
         occurred = ended + timedelta(seconds=5)
-        call["analysis"] = {"call_successful": True if successful is None else successful,
-                            "user_sentiment": "Positive"}
+        call["analysis"] = {"call_successful": True if successful is None else successful, "user_sentiment": "Positive"}
     p: dict[str, Any] = {
         "schema": "voiceops.event/v1",
         "event_id": event_id or f"evt_{call_id}_{event_type}",
@@ -223,11 +238,15 @@ def event_payload(
     return p
 
 
-def post_event(client: TestClient, payload: dict[str, Any] | bytes, provider: str = "synthetic",
-               secret: str = SECRET, headers: dict[str, str] | None = None) -> Any:
+def post_event(
+    client: TestClient,
+    payload: dict[str, Any] | bytes,
+    provider: str = "synthetic",
+    secret: str = SECRET,
+    headers: dict[str, str] | None = None,
+) -> Any:
     body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
-    h = {"content-type": "application/json",
-         "x-voiceops-signature": sign(body, secret, int(time.time() * 1000))}
+    h = {"content-type": "application/json", "x-voiceops-signature": sign(body, secret, int(time.time() * 1000))}
     h.update(headers or {})
     return client.post(f"/webhooks/{provider}", content=body, headers=h)
 

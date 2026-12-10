@@ -29,7 +29,7 @@ def _summarize(body: str) -> dict[str, Any]:
 async def list_messages(queue: Queue, _actor: Admin, limit: Annotated[int, Query(ge=1, le=100)] = 50) -> dict[str, Any]:
     msgs = await run_in_threadpool(queue.peek_dlq, limit)
     items = []
-    for m in sorted(msgs, key=lambda x: x.sent_at or 0, reverse=True):  # type: ignore[arg-type,return-value]
+    for m in sorted(msgs, key=lambda x: x.sent_at or 0, reverse=True):
         a = m.attributes
         items.append(
             {

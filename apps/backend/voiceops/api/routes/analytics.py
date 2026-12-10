@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 
 from voiceops.analytics import queries as q
 from voiceops.api.deps import DB, Queue, RangeFilters, SettingsDep, require_read
-from voiceops.db.models import Incident, SloConfig
+from voiceops.db.models import Call, CostRecord, Incident, SloConfig
 from voiceops.queue.sqs import SqsQueue
 
 log = logging.getLogger(__name__)
@@ -36,18 +36,18 @@ async def overview(db: DB, queue: Queue, f: RangeFilters) -> dict[str, Any]:
     counts = q.outcome_counts(db, f)
     rates = q.call_rates(counts)
     avg_duration = db.execute(
-        select(func.avg(q.Call.duration_ms)).where(
-            *q._call_where(f), q.Call.outcome.in_(("successful", "unsuccessful", "failed"))
+        select(func.avg(Call.duration_ms)).where(
+            *q.call_where(f), Call.outcome.in_(("successful", "unsuccessful", "failed"))
         )
     ).scalar_one()
     cost = db.execute(
         select(
-            func.coalesce(func.sum(q.CostRecord.amount_cents), 0),
-            func.count().filter(q.CostRecord.source == "estimated"),
+            func.coalesce(func.sum(CostRecord.amount_cents), 0),
+            func.count().filter(CostRecord.source == "estimated"),
             func.count(),
         )
-        .join(q.Call, q.Call.id == q.CostRecord.call_id)
-        .where(*q._call_where(f))
+        .join(Call, Call.id == CostRecord.call_id)
+        .where(*q.call_where(f))
     ).one()
     open_incidents = db.execute(
         select(Incident.severity, func.count()).where(Incident.status != "resolved").group_by(Incident.severity)

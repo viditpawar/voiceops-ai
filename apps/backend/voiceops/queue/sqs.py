@@ -50,7 +50,7 @@ def _attrs(values: dict[str, str]) -> dict[str, Any]:
     return {k: {"DataType": "String", "StringValue": v[:1024]} for k, v in values.items() if v}
 
 
-def _parse(msg: dict[str, Any]) -> ReceivedMessage:
+def _parse(msg: Any) -> ReceivedMessage:
     sys_attrs = msg.get("Attributes", {})
     attrs = {k: v.get("StringValue", "") for k, v in msg.get("MessageAttributes", {}).items()}
     sent = sys_attrs.get("SentTimestamp")
