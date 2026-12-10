@@ -167,9 +167,9 @@ erDiagram
 | Table | Key constraints | Indexes (query they serve) |
 |---|---|---|
 | `agents` | `UNIQUE(provider, external_agent_id)` | — |
-| `calls` | `UNIQUE(provider, external_call_id)`; FK agent | `(started_at)`, `(agent_id, started_at)`, `(status)`, `(outcome, started_at)` — time-window analytics and explorer filters |
+| `calls` | `UNIQUE(provider, external_call_id)`; FK agent | `(call_time)`, `(agent_id, call_time)`, `(outcome, call_time)`, partial `(started_at) WHERE status = 'ongoing'` — time-window analytics, explorer filters, live calls |
 | `provider_events` | `UNIQUE(provider, dedup_key)` — **the idempotency guard** | `(call_id, occurred_at)` timeline, `(received_at)` throughput |
-| `event_processing_attempts` | — (append-only audit) | `(created_at)`, `(outcome, created_at)` pipeline dashboard |
+| `event_processing_attempts` | — (append-only audit) | `(created_at)`, `(outcome, created_at)`, `(dedup_key)` pipeline dashboard and per-event history |
 | `call_latency_samples` | `UNIQUE(call_id, component, seq)` | `(component, observed_at)` percentile queries |
 | `cost_records` | `UNIQUE(call_id)` — cost can never be double counted | `(incurred_at)` |
 | `incidents` | partial `UNIQUE(rule_id, scope_key) WHERE status <> 'resolved'` — **alert dedup** | `(status, opened_at)` |
