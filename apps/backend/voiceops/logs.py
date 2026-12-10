@@ -13,7 +13,9 @@ from typing import Any
 correlation_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("correlation_id", default=None)
 
 _SENSITIVE_KEY = re.compile(r"(secret|token|password|passwd|api[_-]?key|authorization|signature|cookie)", re.I)
-_PHONE = re.compile(r"\+?\d[\d\-\s().]{8,}\d")
+# Phone-like runs as standalone tokens; never inside identifiers (hex keys, UUIDs) or dates.
+_PHONE = re.compile(r"(?<![A-Za-z0-9_])\+?\(?\d[\d\-\s().]{8,}\d(?![A-Za-z0-9_])")
+_DATE_LIKE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _BEARER = re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-~+/=]+")
 
@@ -23,7 +25,15 @@ _RESERVED = set(logging.LogRecord("", 0, "", 0, "", (), None).__dict__) | {"mess
 def redact_text(value: str) -> str:
     value = _BEARER.sub("Bearer [REDACTED]", value)
     value = _EMAIL.sub("[REDACTED_EMAIL]", value)
-    return _PHONE.sub("[REDACTED_PHONE]", value)
+    return _PHONE.sub(_phone_replacement, value)
+
+
+def _phone_replacement(m: re.Match[str]) -> str:
+    text = m.group(0)
+    digits = sum(c.isdigit() for c in text)
+    if digits < 10 or digits > 15 or _DATE_LIKE.search(text):
+        return text
+    return "[REDACTED_PHONE]"
 
 
 def redact(value: Any, key: str | None = None) -> Any:

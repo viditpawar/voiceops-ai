@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from voiceops.config import Settings
-from voiceops.logs import JsonFormatter, redact
+from voiceops.logs import JsonFormatter, redact, redact_text
 from voiceops.providers.registry import build_providers
 
 
@@ -57,3 +57,21 @@ def test_json_formatter_redacts_message_and_extras():
     assert "abc.def" not in line["msg"] and "4155550100" not in line["msg"]
     assert line["secret_token"] == "[REDACTED]"
     assert line["service"] == "svc"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "dedup_key=2863cd61037412345678901234c58beb09e937fed4e896b13cf229224c2e",
+        "call 0242876c-5308-4964-b2cf-0dda9eace865 ended",
+        "at 2026-12-10 21:13:38 and 2026-12-10T21:13:38Z",
+        "processed 1234567 events",
+    ],
+)
+def test_redaction_leaves_identifiers_dates_and_counts_intact(text):
+    assert redact_text(text) == text
+
+
+@pytest.mark.parametrize("phone", ["+1 (415) 555-0100", "415-555-0100", "+447911123456", "(415) 555 0100"])
+def test_redaction_masks_phone_numbers(phone):
+    assert redact_text(f"caller {phone} hung up") == "caller [REDACTED_PHONE] hung up"
