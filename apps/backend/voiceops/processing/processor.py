@@ -34,6 +34,7 @@ from voiceops.domain.classification import classify
 from voiceops.domain.events import EVENT_PRECEDENCE, STATUS_RANK, CallStatus, EventType, NormalizedEvent
 
 LATENCY_SAMPLE_COMPONENTS = ("e2e", "llm", "tts")
+_SAMPLE_INSERT = insert(CallLatencySample).on_conflict_do_nothing(constraint="uq_latency_samples")
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 # Fields copied from the newest lifecycle snapshot; older snapshots only fill gaps.
@@ -220,7 +221,9 @@ def _merge(session: Session, call: Call, event: NormalizedEvent, agent_id: uuid.
         call.analyzed = True
 
     if event.latency and (newer or call.e2e_p50_ms is None):
-        _apply_latency(session, call, event)
+        # Turn samples are immutable per call: written once from the first snapshot that carries
+        # them (later snapshots repeat the same values), so only summaries are refreshed afterwards.
+        _apply_latency(session, call, event, write_samples=call.e2e_p50_ms is None)
         changed.append("latency")
 
     if event.cost_cents is not None and event.cost_source:
@@ -239,7 +242,7 @@ def _merge(session: Session, call: Call, event: NormalizedEvent, agent_id: uuid.
     return changed
 
 
-def _apply_latency(session: Session, call: Call, event: NormalizedEvent) -> None:
+def _apply_latency(session: Session, call: Call, event: NormalizedEvent, *, write_samples: bool) -> None:
     e2e, llm, tts = (event.latency.get(c) for c in ("e2e", "llm", "tts"))
     if e2e:
         call.e2e_p50_ms, call.e2e_p95_ms, call.e2e_p99_ms = e2e.p50, e2e.p95, e2e.p99
@@ -255,8 +258,10 @@ def _apply_latency(session: Session, call: Call, event: NormalizedEvent) -> None
         if (summary := event.latency.get(comp)) is not None
         for i, v in enumerate(summary.values)
     ]
-    if rows:
-        session.execute(insert(CallLatencySample).values(rows).on_conflict_do_nothing(constraint="uq_latency_samples"))
+    if rows and write_samples:
+        # executemany with one cached statement (a multi-row VALUES clause would be recompiled
+        # for every distinct row count); ON CONFLICT keeps it idempotent under concurrency.
+        session.execute(_SAMPLE_INSERT, rows)
 
 
 def _upsert_cost(session: Session, call: Call, event: NormalizedEvent, precedence: int) -> None:

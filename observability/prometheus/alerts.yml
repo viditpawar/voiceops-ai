@@ -1,0 +1,35 @@
+# Infrastructure-level alerts evaluated by Prometheus (complementing the application-level
+# incident rules evaluated by the VoiceOps worker against PostgreSQL).
+groups:
+  - name: voiceops-pipeline
+    rules:
+      - alert: VoiceOpsWorkerDown
+        expr: up{service="worker"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: VoiceOps worker is not being scraped
+      - alert: VoiceOpsQueueBacklog
+        expr: voiceops_queue_messages{queue="events",state="visible"} > 500
+        for: 5m
+        labels: {severity: high}
+        annotations:
+          summary: Event queue backlog above 500 for 5 minutes
+      - alert: VoiceOpsDeadLetters
+        expr: voiceops_queue_messages{queue="dlq",state="visible"} > 0
+        for: 1m
+        labels: {severity: medium}
+        annotations:
+          summary: Messages are waiting in the dead-letter queue
+      - alert: VoiceOpsWebhookEnqueueFailures
+        expr: sum(rate(voiceops_webhooks_total{result="enqueue_failed"}[5m])) > 0
+        for: 2m
+        labels: {severity: high}
+        annotations:
+          summary: Gateway cannot enqueue webhooks (providers are being told to retry)
+      - alert: VoiceOpsWorkerCircuitOpen
+        expr: max(voiceops_worker_circuit_open) == 1
+        for: 2m
+        labels: {severity: high}
+        annotations:
+          summary: Worker paused polling after repeated infrastructure failures

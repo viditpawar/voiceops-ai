@@ -38,11 +38,11 @@ class AgentProfile:
 
 
 AGENTS: tuple[AgentProfile, ...] = (
-    AgentProfile("agt_sched_01", "Appointment Scheduler", 0.30, 0.94, 0.012, 0.05, 820, 0.30, 140, "inbound"),
-    AgentProfile("agt_billing_02", "Billing Support", 0.22, 0.88, 0.018, 0.03, 950, 0.34, 260, "inbound"),
-    AgentProfile("agt_orders_03", "Order Status", 0.20, 0.95, 0.010, 0.02, 760, 0.28, 95, "inbound"),
-    AgentProfile("agt_leads_04", "Lead Qualifier", 0.18, 0.80, 0.015, 0.22, 880, 0.32, 180, "outbound"),
-    AgentProfile("agt_triage_05", "After-hours Triage", 0.10, 0.90, 0.020, 0.04, 1010, 0.36, 210, "inbound"),
+    AgentProfile("agt_sched_01", "Appointment Scheduler", 0.30, 0.965, 0.008, 0.05, 780, 0.28, 140, "inbound"),
+    AgentProfile("agt_billing_02", "Billing Support", 0.22, 0.93, 0.012, 0.03, 880, 0.30, 260, "inbound"),
+    AgentProfile("agt_orders_03", "Order Status", 0.20, 0.97, 0.006, 0.02, 720, 0.26, 95, "inbound"),
+    AgentProfile("agt_leads_04", "Lead Qualifier", 0.18, 0.90, 0.010, 0.22, 820, 0.29, 180, "outbound"),
+    AgentProfile("agt_triage_05", "After-hours Triage", 0.10, 0.94, 0.014, 0.04, 930, 0.31, 210, "inbound"),
 )
 AGENTS_BY_ID = {a.id: a for a in AGENTS}
 
@@ -298,20 +298,19 @@ class TrafficGenerator:
     def historical_degradations(self, now: datetime) -> list[Degradation]:
         day = now.replace(minute=0, second=0, microsecond=0)
         return [
+            # Regional LLM slowdown: all agents, 3 h.
+            Degradation(day - timedelta(days=3, hours=5), day - timedelta(days=3, hours=2), latency_multiplier=2.2),
+            # Bad deploy: elevated failures across agents, 4 h.
+            Degradation(day - timedelta(days=6, hours=7), day - timedelta(days=6, hours=3), error_rate=0.30),
+            # Upstream TTS incident hitting one agent, 2 h.
             Degradation(
-                day - timedelta(days=3, hours=4),
-                day - timedelta(days=3, hours=1),
+                day - timedelta(days=9, hours=4),
+                day - timedelta(days=9, hours=2),
                 agent_id="agt_billing_02",
-                latency_multiplier=2.3,
+                latency_multiplier=2.8,
             ),
-            Degradation(
-                day - timedelta(days=6, hours=6),
-                day - timedelta(days=6, hours=4),
-                agent_id="agt_orders_03",
-                error_rate=0.35,
-            ),
-            Degradation(day - timedelta(days=10, hours=8), day - timedelta(days=10, hours=5), error_rate=0.14),
-            Degradation(day - timedelta(days=12, hours=3), day - timedelta(days=12, hours=1), latency_multiplier=1.9),
+            # Telephony/media incident: failures across agents, 3 h.
+            Degradation(day - timedelta(days=11, hours=8), day - timedelta(days=11, hours=5), error_rate=0.22),
         ]
 
     def historical(self, days: int, calls_per_day: int, now: datetime) -> Iterator[CallPlan]:

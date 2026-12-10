@@ -2,7 +2,7 @@
 # One image, several entrypoints: voiceops-api, voiceops-worker, voiceops-sim, alembic.
 
 FROM python:3.12-slim AS builder
-COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /bin/uv
+RUN pip install --no-cache-dir uv==0.13.13
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
 COPY pyproject.toml uv.lock .python-version ./
