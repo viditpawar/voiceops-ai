@@ -6,7 +6,7 @@
 
 **Goals**
 
-- Ingest call lifecycle webhooks from Voice AI providers (Retell AI first) with authenticated, validated, durable acknowledgement.
+- Ingest call lifecycle webhooks from any Voice AI stack through provider adapters (an open generic format, a synthetic simulator, optional platform adapters) with authenticated, validated, durable acknowledgement.
 - Process events asynchronously with at-least-once delivery and idempotent consumers.
 - Turn raw lifecycle events into operational analytics: call outcomes, turn latency percentiles, SLOs/error budgets, cost, pipeline health.
 - Detect incidents from configurable rules, deduplicate alerts, and notify through pluggable adapters.
@@ -17,14 +17,15 @@
 - Exactly-once processing. We give at-least-once delivery plus idempotent, monotonic state transitions.
 - Storing transcripts, recordings, phone numbers, or other PII. They are dropped at the provider adapter boundary.
 - Multi-tenant SaaS. A deployment serves one team/workspace.
-- Kafka, Kubernetes, or a separate time-series DB. PostgreSQL + SQS cover the load profile of a single Voice AI workspace (Retell's default concurrency is 20 calls).
+- Kafka, Kubernetes, or a separate time-series DB. PostgreSQL + SQS cover the event rates of a single Voice AI workspace with large headroom (see [performance.md](performance.md)).
 
 ## 2. System context
 
 ```mermaid
 flowchart LR
     subgraph Providers
-        R[Retell AI<br/>webhooks]
+        G0[Any voice stack<br/>generic voiceops.event/v1]
+        R[Optional platform adapters<br/>e.g. Retell AI]
         S[Synthetic simulator<br/>CLI / Lab]
     end
     subgraph VoiceOps
@@ -44,8 +45,9 @@ flowchart LR
     end
     N[Notification adapters<br/>console · Slack]
 
-    R -- HTTPS + X-Retell-Signature --> GW
-    S -- HTTPS + HMAC --> GW
+    G0 -- HTTPS + HMAC signature --> GW
+    R -- HTTPS + provider signature --> GW
+    S -- HTTPS + HMAC signature --> GW
     GW -- SendMessage (202 only after success) --> Q
     Q --> W
     W -- retry: ChangeMessageVisibility backoff+jitter --> Q
@@ -67,7 +69,7 @@ flowchart LR
 | Component | Code | Responsibility |
 |---|---|---|
 | Webhook gateway | `apps/backend/voiceops/api/routes/webhooks.py` | Size limit → signature verification → schema validation → normalization → `SendMessage`. Returns `202` only after SQS confirms durable enqueue; `503` otherwise so the provider retries. |
-| Provider adapters | `apps/backend/voiceops/providers/` | `BaseVoiceProvider` interface; `RetellProvider`, `SyntheticProvider`. Verify signatures, parse provider payloads, emit `NormalizedEvent`, strip PII. |
+| Provider adapters | `apps/backend/voiceops/providers/` | `BaseVoiceProvider` interface; `GenericWebhookProvider` (open `voiceops.event/v1` format), `SyntheticProvider`, optional `RetellProvider`. Verify signatures, parse provider payloads, emit `NormalizedEvent`, strip PII. Nothing after the gateway is provider-aware. See [integrations/](integrations/README.md). |
 | Worker | `apps/backend/voiceops/worker/` | Long-polls SQS, processes with a bounded thread pool, records attempts, retries with exponential backoff + full jitter, dead-letters terminal failures, graceful SIGTERM shutdown. |
 | Incident evaluator | `apps/backend/voiceops/incidents/` | Runs inside the worker on an interval; a PostgreSQL advisory lock ensures one active evaluator across replicas. Opens/updates/auto-resolves incidents, enforces cooldowns, dispatches notifications once. |
 | Analytics API | `apps/backend/voiceops/api/routes/` | SQL aggregation endpoints for the dashboard, admin endpoints (incidents, SLOs, rules, DLQ replay, simulations). |
@@ -125,13 +127,13 @@ sequenceDiagram
 
 ### Delivery semantics
 
-- **At-least-once.** SQS standard queues can deliver a message more than once; the worker can crash between `COMMIT` and `DeleteMessage`; providers retry webhooks (Retell retries up to 3 times when it gets no 2xx within 10 s). Every one of these produces a duplicate.
+- **At-least-once.** SQS standard queues can deliver a message more than once; the worker can crash between `COMMIT` and `DeleteMessage`; providers retry webhooks when they don't get a timely 2xx. Every one of these produces a duplicate.
 - **Idempotency is enforced by the database**, not by in-memory caches: `provider_events (provider, dedup_key)` is unique, and the event insert is in the same transaction as all state changes it causes. A duplicate either loses the unique race (and its transaction rolls back) or finds the row already committed.
-- **Dedup keys.** Synthetic events carry an `event_id`. Retell does not send an event id; following Retell's documentation we derive `sha256(provider | event | call_id)` for lifecycle events and include `start_timestamp` and a hash of `transfer_destination` for transfer events. See [retell-integration.md](retell-integration.md).
+- **Dedup keys.** Each adapter derives a stable key per logical event: the generic and synthetic formats carry an `event_id`; platforms without an event id get a key hashed from the fields that identify the event (for Retell, `event` + `call_id`, as its documentation recommends). See [integrations/](integrations/README.md).
 
 ### Out-of-order events and stale writes
 
-Retell documents that delivery is ordered but not blocking (a failed `call_started` does not block `call_ended`), and retries reorder things further. Call state is therefore a **monotonic merge**:
+Providers generally don't guarantee ordered delivery (a failed `call_started` need not block `call_ended`, and some platforms skip `call_started` for calls that never connect), and retries reorder things further. Call state is therefore a **monotonic merge**:
 
 - `status` only moves forward on a rank: `registered(0) < ongoing(1) < ended/not_connected/error(2)`; `analyzed` is tracked as a separate flag. An older event can never regress status.
 - Each field has an owning event type (e.g. `started_at` from `call_started`, `disconnection_reason`/latency/cost from `call_ended`, analysis fields from `call_analyzed`). A late `call_started` fills `started_at` only if it is still null.
@@ -176,7 +178,7 @@ erDiagram
 | `slo_configs`, `alert_rules`, `app_settings` | natural keys unique | — |
 | `simulation_runs`, `replay_runs` | — | `(created_at)` |
 
-All timestamps are `timestamptz` in UTC. Money is `NUMERIC(14,4)` cents. Retention: `EVENT_RETENTION_DAYS` purges `provider_events` payloads and `event_processing_attempts` older than the window (calls and aggregates are kept).
+All timestamps are `timestamptz` in UTC. Money is `NUMERIC(14,4)` cents. Retention (`voiceops.maintenance.run_retention`, hourly in the worker): stored payloads of `provider_events` older than `EVENT_RETENTION_DAYS` are cleared, while the rows and their dedup keys stay so a very late duplicate is still recognised; `event_processing_attempts` older than `ATTEMPT_RETENTION_DAYS` are deleted. Both default to 30 days. Calls and their latency and cost rows are kept.
 
 ## 6. API surface
 
@@ -188,11 +190,11 @@ OpenAPI is served at `/docs` and `/openapi.json`. All errors use one envelope:
 
 | Area | Endpoints | Auth |
 |---|---|---|
-| Ingestion | `POST /webhooks/retell`, `POST /webhooks/synthetic` | provider signature |
+| Ingestion | `POST /webhooks/{provider}` for each enabled adapter (`generic`, `synthetic`, `retell`) | provider signature |
 | Health | `GET /healthz` (liveness), `GET /readyz` (DB + queue), `GET /metrics` | none |
-| Analytics | `GET /api/v1/overview`, `/calls`, `/calls/{id}`, `/agents`, `/analytics/latency`, `/reliability`, `/costs`, `/processing/stats`, `/incidents`, `/incidents/{id}`, `/slos`, `/alert-rules`, `/simulations`, `/meta` | optional read token |
+| Analytics | `GET /api/v1/overview`, `/calls`, `/calls/{id}`, `/agents`, `/analytics/latency`, `/reliability`, `/costs`, `/processing/stats`, `/incidents`, `/incidents/{id}`, `/slos`, `/alert-rules`, `/settings/budget`, `/simulations`, `/meta` | optional read token |
 | Admin | `PUT /slos/{id}`, `PATCH /alert-rules/{id}`, `PUT /settings/budget`, `POST /incidents/{id}/acknowledge`, `POST /incidents/{id}/resolve`, `GET /dlq/messages`, `POST /dlq/replay` | admin bearer token |
-| Simulation | `POST /api/v1/simulations` | admin token **and** `SIMULATION_ENABLED=true` (forced off in production unless explicitly enabled) |
+| Simulation | `POST /api/v1/simulations`, `POST /api/v1/simulations/chaos/clear` | admin token **and** `SIMULATION_ENABLED=true` (forced off in production unless explicitly enabled) |
 
 ## 7. Observability
 
