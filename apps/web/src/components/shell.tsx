@@ -176,8 +176,6 @@ function SessionControls() {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
-  if (pathname === "/login") return <>{children}</>;
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
       <aside className="border-b border-border bg-surface md:w-56 md:shrink-0 md:border-r md:border-b-0">

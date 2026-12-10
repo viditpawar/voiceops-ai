@@ -107,12 +107,20 @@ services:
       # Local demo only: the server-side proxy injects the admin token. See docs/threat-model.md.
       DASHBOARD_AUTH_MODE: ${DASHBOARD_AUTH_MODE:-local}
       ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-local-dev-admin-token-change-me}
+      READ_API_TOKEN: ${READ_API_TOKEN:-}
+      # Password mode only (DASHBOARD_AUTH_MODE=password):
+      DASHBOARD_USERNAME: ${DASHBOARD_USERNAME:-operator}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
+      DASHBOARD_SESSION_SECRET: ${DASHBOARD_SESSION_SECRET:-}
+      # Plain HTTP on localhost; set to true behind HTTPS.
+      DASHBOARD_SECURE_COOKIES: ${DASHBOARD_SECURE_COOKIES:-false}
       GRAFANA_URL: http://localhost:3001
     ports:
       - "127.0.0.1:3000:3000"
     read_only: true
     tmpfs:
       - /tmp
+      - /app/.next/cache:uid=10001,gid=10001
     security_opt:
       - no-new-privileges:true
     depends_on:

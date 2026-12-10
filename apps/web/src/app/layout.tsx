@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { Shell } from "@/components/shell";
 import { THEME_INIT_SCRIPT } from "@/components/theme";
 import "./globals.css";
 
@@ -16,9 +15,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
-      <body className="min-h-full">
-        <Shell>{children}</Shell>
-      </body>
+      <body className="min-h-full">{children}</body>
     </html>
   );
 }

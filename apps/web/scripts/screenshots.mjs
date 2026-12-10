@@ -25,6 +25,9 @@ const PAGES = [
   { name: "processing", path: "/processing" },
   { name: "simulations", path: "/simulations" },
   { name: "settings", path: "/settings" },
+  // Detail pages: open the first item of a list.
+  { name: "call-detail", path: "/calls?range=24h", follow: 'main a[href^="/calls/"]' },
+  { name: "incident-detail", path: "/incidents", follow: 'main a[href^="/incidents/"]' },
 ];
 
 await mkdir(out, { recursive: true });
@@ -32,12 +35,18 @@ await mkdir(out, { recursive: true });
 const browser = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {});
 try {
   for (const theme of themes) {
-    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: theme });
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5, colorScheme: theme });
     await ctx.addInitScript((t) => localStorage.setItem("voiceops-theme", t), theme);
     const page = await ctx.newPage();
     for (const p of PAGES.filter((p) => !only?.length || only.includes(p.name))) {
       await page.goto(base + p.path, { waitUntil: "networkidle" });
       await page.waitForSelector("main h1", { timeout: 20_000 });
+      if (p.follow) {
+        await page.locator(p.follow).first().click();
+        await page.waitForURL((u) => u.pathname.split("/").length > 2, { timeout: 20_000 });
+        await page.waitForLoadState("networkidle");
+        await page.waitForSelector("main h1", { timeout: 20_000 });
+      }
       await page.waitForTimeout(800); // let charts lay out
       const file = resolve(out, `${p.name}-${theme}.png`);
       await page.screenshot({ path: file, fullPage: true });
