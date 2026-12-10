@@ -95,8 +95,19 @@ class MessageHandler:
                         is_replay=is_replay,
                         worker_id=self.worker_id,
                     )
-                self.queue.delete(msg)
                 self.breaker.record_success()
+                try:
+                    self.queue.delete(msg)
+                except Exception as ack_exc:
+                    # The event is committed. Failing to acknowledge it is not a processing
+                    # failure: the message reappears after its visibility timeout and is
+                    # absorbed as a duplicate. Retrying or dead-lettering here would report
+                    # an applied event as failed.
+                    metrics.EVENTS_PROCESSED.labels("ack_failed").inc()
+                    log.warning(
+                        "event committed but acknowledgement failed; redelivery will be deduplicated",
+                        extra={"dedup_key": event.dedup_key, "error": type(ack_exc).__name__},
+                    )
                 elapsed = time.perf_counter() - started
                 metrics.PROCESSING_SECONDS.observe(elapsed)
                 if outcome.result is ProcessResult.DUPLICATE:

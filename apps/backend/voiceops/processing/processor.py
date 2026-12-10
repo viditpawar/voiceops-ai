@@ -185,6 +185,9 @@ def _lock_call(session: Session, event: NormalizedEvent, agent_id: uuid.UUID | N
     return call
 
 
+_TERMINAL_STATUSES = frozenset({CallStatus.ENDED.value, CallStatus.NOT_CONNECTED.value, CallStatus.ERROR.value})
+
+
 def _merge(session: Session, call: Call, event: NormalizedEvent, agent_id: uuid.UUID | None) -> list[str]:
     changed: list[str] = []
     precedence = EVENT_PRECEDENCE[event.event_type]
@@ -204,14 +207,17 @@ def _merge(session: Session, call: Call, event: NormalizedEvent, agent_id: uuid.
         call.status = status.value
         call.status_rank = rank
 
+    # A provider-supplied value always replaces one VoiceOps derived itself.
+    derived = {k for k, v in (call.provenance or {}).items() if v == "derived" and k == "ended_at"}
     for name in SNAPSHOT_FIELDS:
         value = getattr(event, name)
         if value is None:
             continue
         value = value.value if hasattr(value, "value") and not isinstance(value, bool) else value
-        if (newer or getattr(call, name) is None) and getattr(call, name) != value:
+        if (newer or getattr(call, name) is None or name in derived) and getattr(call, name) != value:
             setattr(call, name, value)
             changed.append(name)
+            derived.discard(name)
 
     if newer:
         call.status_event_precedence = precedence
@@ -220,11 +226,24 @@ def _merge(session: Session, call: Call, event: NormalizedEvent, agent_id: uuid.
     if event.event_type is EventType.CALL_ANALYZED:
         call.analyzed = True
 
-    if event.latency and (newer or call.e2e_p50_ms is None):
-        # Turn samples are immutable per call: written once from the first snapshot that carries
-        # them (later snapshots repeat the same values), so only summaries are refreshed afterwards.
-        _apply_latency(session, call, event, write_samples=call.e2e_p50_ms is None)
-        changed.append("latency")
+    if status.value in _TERMINAL_STATUSES and call.ended_at is None and call.status_rank == rank:
+        # A terminal event without an end time (allowed by the generic format) would otherwise
+        # never count in end-time windows (failure-rate rules, error budget).
+        call.ended_at = event.occurred_at
+        changed.append("ended_at")
+        derived_end = True
+    else:
+        derived_end = False
+
+    if event.latency:
+        if newer or call.e2e_p50_ms is None:
+            _apply_latency_summary(call, event)
+            changed.append("latency")
+        # Samples are immutable per call and component, written from the first snapshot that
+        # carries them, whichever that is. Gating on the summary instead dropped samples when
+        # a summary-only snapshot arrived first.
+        if _write_missing_samples(session, call, event):
+            changed.append("latency_samples")
 
     if event.cost_cents is not None and event.cost_source:
         _upsert_cost(session, call, event, precedence)
@@ -238,11 +257,15 @@ def _merge(session: Session, call: Call, event: NormalizedEvent, agent_id: uuid.
     for k, v in event.provenance.items():
         if newer or k not in prov:
             prov[k] = v
+    if derived_end:
+        prov["ended_at"] = "derived"
+    elif prov.get("ended_at") == "derived" and "ended_at" in changed:
+        del prov["ended_at"]
     call.provenance = prov
     return changed
 
 
-def _apply_latency(session: Session, call: Call, event: NormalizedEvent, *, write_samples: bool) -> None:
+def _apply_latency_summary(call: Call, event: NormalizedEvent) -> None:
     e2e, llm, tts = (event.latency.get(c) for c in ("e2e", "llm", "tts"))
     if e2e:
         call.e2e_p50_ms, call.e2e_p95_ms, call.e2e_p99_ms = e2e.p50, e2e.p95, e2e.p99
@@ -250,18 +273,33 @@ def _apply_latency(session: Session, call: Call, event: NormalizedEvent, *, writ
         call.llm_p50_ms = llm.p50
     if tts:
         call.tts_p50_ms = tts.p50
+
+
+def _write_missing_samples(session: Session, call: Call, event: NormalizedEvent) -> bool:
+    offered = [c for c in LATENCY_SAMPLE_COMPONENTS if (summary := event.latency.get(c)) is not None and summary.values]
+    if not offered:
+        return False
+    present = set(
+        session.scalars(
+            select(CallLatencySample.component)
+            .where(CallLatencySample.call_id == call.id, CallLatencySample.component.in_(offered))
+            .distinct()
+        )
+    )
     # Samples are bucketed by call end time (when the full latency summary becomes known).
     observed_at = event.ended_at or call.ended_at or event.occurred_at
     rows = [
         {"call_id": call.id, "component": comp, "seq": i, "value_ms": float(v), "observed_at": observed_at}
-        for comp in LATENCY_SAMPLE_COMPONENTS
-        if (summary := event.latency.get(comp)) is not None
-        for i, v in enumerate(summary.values)
+        for comp in offered
+        if comp not in present
+        for i, v in enumerate(event.latency[comp].values)
     ]
-    if rows and write_samples:
-        # executemany with one cached statement (a multi-row VALUES clause would be recompiled
-        # for every distinct row count); ON CONFLICT keeps it idempotent under concurrency.
-        session.execute(_SAMPLE_INSERT, rows)
+    if not rows:
+        return False
+    # executemany with one cached statement (a multi-row VALUES clause would be recompiled
+    # for every distinct row count); ON CONFLICT keeps it idempotent under concurrency.
+    session.execute(_SAMPLE_INSERT, rows)
+    return True
 
 
 def _upsert_cost(session: Session, call: Call, event: NormalizedEvent, precedence: int) -> None:

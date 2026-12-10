@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from botocore.exceptions import ClientError
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -298,8 +299,31 @@ def test_retry_exhaustion_dead_letters_with_error_metadata(client, pump, queue, 
     assert count(factory, Call) == 0
     [msg] = queue.peek_dlq()
     assert msg.attributes["error_type"] == "SimulatedTransientFailure"
-    assert msg.attributes["attempts"] == "3"
+    assert json.loads(msg.attributes["failure"])["attempts"] == 3
+    assert len(msg.attributes) <= 10
     assert msg.attributes["correlation_id"]
+
+
+def test_ack_failure_after_commit_is_not_dead_lettered(client, pump, queue, factory, monkeypatch):
+    """Regression (engineering review): DeleteMessage failing after a successful commit used
+    to be treated as a processing failure and could dead-letter an already-applied event."""
+    real_delete = queue.delete
+    failed = []
+
+    def flaky_delete(msg):
+        if not failed:
+            failed.append(msg)
+            raise ClientError({"Error": {"Code": "ReceiptHandleIsInvalid", "Message": "expired"}}, "DeleteMessage")
+        real_delete(msg)
+
+    monkeypatch.setattr(queue, "delete", flaky_delete)
+    post_event(client, event_payload())
+    assert [r.outcome for r in pump.drain()] == [HandleOutcome.PROCESSED]
+    assert queue.peek_dlq() == []
+    queue.retry_later(failed[0], 0)  # as if the visibility timeout expired
+    assert [r.outcome for r in pump.drain()] == [HandleOutcome.PROCESSED, HandleOutcome.DUPLICATE]  # cumulative
+    assert count(factory, Call) == 1
+    assert queue.peek_dlq() == []
 
 
 def test_permanent_failure_dead_letters_immediately(client, pump, queue):
@@ -405,3 +429,38 @@ def test_retention_purges_payloads_but_keeps_dedup_keys(settings, factory):
     # The dedup key survives, so a very late duplicate is still recognised.
     with factory() as s, s.begin():
         assert process_event(s, ev).result is ProcessResult.DUPLICATE
+
+
+def test_terminal_event_without_end_time_derives_it_and_provider_value_wins(client, pump, factory):
+    """Regression (engineering review): call_ended without ended_at was stored but never
+    counted by end-time windows (failure-rate rules, error budget)."""
+    ended = datetime.now(UTC).replace(microsecond=0)
+    analyzed = event_payload("call_analyzed", "call_noend", ended=ended)
+    del analyzed["call"]["ended_at"]
+    post_event(client, analyzed)
+    pump.drain()
+    with factory() as s:
+        call = s.execute(select(Call).where(Call.external_call_id == "call_noend")).scalar_one()
+        assert call.ended_at == datetime.fromisoformat(analyzed["occurred_at"])
+        assert call.provenance["ended_at"] == "derived"
+    # A later, lower-precedence call_ended carrying the real end time replaces the derived one.
+    post_event(client, event_payload("call_ended", "call_noend", ended=ended))
+    pump.drain()
+    with factory() as s:
+        call = s.execute(select(Call).where(Call.external_call_id == "call_noend")).scalar_one()
+        assert call.ended_at == ended
+        assert call.provenance.get("ended_at") != "derived"
+
+
+def test_samples_from_a_later_snapshot_are_kept_when_the_first_had_only_a_summary(client, pump, factory):
+    """Regression (engineering review): a summary-only first snapshot blocked the turn
+    samples of every later snapshot, so percentiles depended on delivery order."""
+    ended = datetime.now(UTC)
+    first = event_payload("call_ended", "call_lat", ended=ended)
+    first["call"]["latency_ms"] = {"e2e": {"p50": 900.0}}
+    post_event(client, first)
+    post_event(client, event_payload("call_analyzed", "call_lat", ended=ended, latency=[700.0, 900.0, 1300.0]))
+    pump.drain()
+    with factory() as s:
+        call_id = s.execute(select(Call.id).where(Call.external_call_id == "call_lat")).scalar_one()
+    assert count(factory, CallLatencySample, CallLatencySample.call_id == call_id) == 3

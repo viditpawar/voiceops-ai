@@ -22,7 +22,24 @@ from voiceops.config import Settings, default_max_receive_count
 
 log = logging.getLogger(__name__)
 
-ERROR_ATTRS = ("error_type", "error_message", "attempts", "failed_at", "worker_id")
+# SQS allows at most 10 message attributes. Only these are carried from one message to the
+# next (dead-letter copy, replay); failure details are packed into a single "failure" JSON
+# attribute. Worst case: 7 carried + error_type + failure (DLQ) or + replayed_from (replay).
+CARRIED_ATTRS = ("correlation_id", "dedup_key", "provider", "event_type", "traceparent", "tracestate", "replay")
+MAX_MESSAGE_ATTRIBUTES = 10
+
+
+def carried(attrs: dict[str, str]) -> dict[str, str]:
+    return {k: attrs[k] for k in CARRIED_ATTRS if attrs.get(k)}
+
+
+def failure_details(attrs: dict[str, str]) -> dict[str, Any]:
+    """Failure metadata of a dead-lettered message (empty for native SQS redrive)."""
+    try:
+        data = json.loads(attrs.get("failure") or "{}")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 class QueueUnavailable(Exception):
@@ -47,7 +64,10 @@ class QueueDepth:
 
 
 def _attrs(values: dict[str, str]) -> dict[str, Any]:
-    return {k: {"DataType": "String", "StringValue": v[:1024]} for k, v in values.items() if v}
+    out = {k: {"DataType": "String", "StringValue": v[:1024]} for k, v in values.items() if v}
+    if len(out) > MAX_MESSAGE_ATTRIBUTES:
+        raise ValueError(f"{len(out)} message attributes exceed the SQS limit of {MAX_MESSAGE_ATTRIBUTES}")
+    return out
 
 
 def _parse(msg: Any) -> ReceivedMessage:
@@ -67,15 +87,31 @@ def _parse(msg: Any) -> ReceivedMessage:
 class SqsQueue:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        # Bounded timeouts/retries: the gateway must answer well inside the provider's webhook
-        # deadline (e.g. 10 s) so a slow queue yields a 503 + provider retry, not a hung request.
-        cfg = Config(
-            region_name=settings.aws_region,
-            connect_timeout=settings.sqs_send_timeout_seconds,
-            read_timeout=max(settings.sqs_send_timeout_seconds, settings.worker_wait_time_seconds + 5),
-            retries={"max_attempts": settings.sqs_max_send_attempts, "mode": "standard"},
+        # General client: long polls need a read timeout longer than the wait time.
+        self.client = boto3.client(
+            "sqs",
+            endpoint_url=settings.sqs_endpoint_url,
+            config=Config(
+                region_name=settings.aws_region,
+                connect_timeout=2,
+                read_timeout=settings.worker_wait_time_seconds + 5,
+                retries={"max_attempts": 3, "mode": "standard"},
+            ),
         )
-        self.client = boto3.client("sqs", endpoint_url=settings.sqs_endpoint_url, config=cfg)
+        # Producer client: the gateway must answer well inside a provider's webhook deadline
+        # (often 10 s), so a slow queue yields a 503 and a provider retry instead of a request
+        # the provider abandons while the send is still running. Worst case is roughly
+        # attempts x (connect + read) plus a short backoff: about 7 s with the defaults.
+        self.send_client = boto3.client(
+            "sqs",
+            endpoint_url=settings.sqs_endpoint_url,
+            config=Config(
+                region_name=settings.aws_region,
+                connect_timeout=min(1.0, settings.sqs_send_timeout_seconds),
+                read_timeout=settings.sqs_send_timeout_seconds,
+                retries={"max_attempts": settings.sqs_max_send_attempts, "mode": "standard"},
+            ),
+        )
         self._events_url = settings.sqs_events_queue_url
         self._dlq_url = settings.sqs_dlq_url
 
@@ -119,7 +155,7 @@ class SqsQueue:
     def send_event(self, body: str, attributes: dict[str, str]) -> str:
         """Durably enqueue. Returns the SQS message id, or raises QueueUnavailable."""
         try:
-            resp = self.client.send_message(
+            resp = self.send_client.send_message(
                 QueueUrl=self.events_url, MessageBody=body, MessageAttributes=_attrs(attributes)
             )
         except (ClientError, BotoCoreError) as exc:
@@ -152,16 +188,17 @@ class SqsQueue:
     def dead_letter(self, msg: ReceivedMessage, error_type: str, error_message: str, worker_id: str) -> None:
         """Copy to the DLQ with error metadata, then delete from the main queue.
         Send-then-delete: a crash in between leaves a duplicate, which replay dedups."""
-        attrs = dict(msg.attributes)
-        attrs.update(
+        attrs = carried(msg.attributes)
+        attrs["error_type"] = error_type[:64]
+        attrs["failure"] = json.dumps(
             {
-                "error_type": error_type,
-                "error_message": error_message[:900],
-                "attempts": str(msg.receive_count),
+                "message": error_message[:500],
+                "attempts": msg.receive_count,
                 "failed_at": datetime.now(UTC).isoformat(),
-                "worker_id": worker_id,
+                "worker_id": worker_id[:64],
                 "original_message_id": msg.message_id,
-            }
+            },
+            separators=(",", ":"),
         )
         self.client.send_message(QueueUrl=self.dlq_url, MessageBody=msg.body, MessageAttributes=_attrs(attrs))
         self.delete(msg)
@@ -243,7 +280,7 @@ class SqsQueue:
                 if (message_ids is not None and m.message_id not in message_ids) or len(replayed) >= limit:
                     held.append(m)
                     continue
-                attrs = {k: v for k, v in m.attributes.items() if k not in ERROR_ATTRS}
+                attrs = carried(m.attributes)
                 attrs["replay"] = "true"
                 attrs["replayed_from"] = m.message_id
                 try:

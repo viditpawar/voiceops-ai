@@ -37,8 +37,8 @@ class Settings(BaseSettings):
     sqs_events_queue_url: str | None = None  # optional explicit URLs (Terraform outputs)
     sqs_dlq_url: str | None = None
     sqs_create_queues: bool = False  # local/test convenience only
-    sqs_send_timeout_seconds: float = 2.0
-    sqs_max_send_attempts: int = 3
+    sqs_send_timeout_seconds: float = 2.0  # per attempt, gateway sends only
+    sqs_max_send_attempts: int = 2  # keeps a failing send under ~7 s, inside provider deadlines
 
     # --- Webhooks / provider adapters ---
     # Adapters are pluggable and opt-in. Core functionality never depends on a commercial provider.
