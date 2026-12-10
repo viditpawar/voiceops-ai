@@ -51,13 +51,15 @@ services:
     restart: unless-stopped
 
   elasticmq:
-    image: softwaremill/elasticmq-native:1.6.16
+    # JVM image: supports on-disk message storage (see infra/local/elasticmq.conf).
+    image: softwaremill/elasticmq:1.6.16
     volumes:
       - ./infra/local/elasticmq.conf:/opt/elasticmq.conf:ro
+      - mqdata:/data
     ports:
       - "127.0.0.1:${SQS_HOST_PORT:-59324}:9324"
     healthcheck:
-      test: ["CMD-SHELL", "busybox wget -q -O /dev/null 'http://127.0.0.1:9324/?Action=ListQueues' || exit 1"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null 'http://127.0.0.1:9324/?Action=ListQueues' || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -165,6 +167,22 @@ services:
       - "127.0.0.1:16686:16686"
     restart: unless-stopped
 
+  # Load test of the webhook gateway: `docker compose --profile load run --rm k6`
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: ["load"]
+    environment:
+      API_URL: http://api:8000
+      SYNTHETIC_WEBHOOK_SECRET: ${SYNTHETIC_WEBHOOK_SECRET:-local-dev-synthetic-webhook-secret}
+    volumes:
+      - ./tests/load:/scripts:ro
+      - ./tests/load/results:/results
+    command: ["run", "--summary-export=/results/summary.json", "/scripts/webhooks.js"]
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: "no"
+
   # One-shot tools: `docker compose run --rm sim <command>`
   sim:
     <<: *backend
@@ -179,3 +197,4 @@ services:
 volumes:
   pgdata:
   promdata:
+  mqdata:
