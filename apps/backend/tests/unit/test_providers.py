@@ -7,6 +7,7 @@ from voiceops.domain.events import CallStatus, EventType
 from voiceops.providers import retell, synthetic
 from voiceops.providers.base import WebhookRejected
 from voiceops.providers.retell import RetellProvider
+from voiceops.providers.generic import GenericWebhookProvider
 from voiceops.providers.synthetic import SyntheticProvider
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
@@ -185,7 +186,7 @@ class TestRetellParse:
 
 def synthetic_body(**overrides: object) -> bytes:
     payload = {
-        "schema": "voiceops.synthetic/v1",
+        "schema": "voiceops.event/v1",
         "event_id": "evt_0000000001",
         "event_type": "call_ended",
         "occurred_at": "2026-06-01T11:59:00Z",
@@ -196,9 +197,10 @@ def synthetic_body(**overrides: object) -> bytes:
             "started_at": "2026-06-01T11:57:00Z",
             "ended_at": "2026-06-01T11:59:00Z",
             "duration_ms": 120000,
-            "disconnection_reason": "user_hangup",
+            "end_reason": "caller_hangup",
+            "end_category": "normal",
             "latency_ms": {"e2e": {"p50": 900, "values": [800, 900, 1000]}},
-            "cost": {"amount_cents": "14.0", "pricing": "synthetic-v1"},
+            "cost": {"amount_cents": "14.0", "source": "estimated", "pricing": "synthetic-v1"},
         },
     }
     payload.update(overrides)
@@ -231,3 +233,28 @@ class TestSynthetic:
         [off] = SyntheticProvider("a", honor_simulation=False).parse(body, received_at=NOW, correlation_id="c")
         assert on.simulation is not None and on.simulation.fault == "permanent"
         assert off.simulation is None
+
+
+class TestGeneric:
+    def test_generic_is_not_synthetic_and_ignores_simulation(self) -> None:
+        body = synthetic_body(simulation={"fault": "permanent"})
+        p = GenericWebhookProvider(secret="k")
+        p.verify({"x-voiceops-signature": synthetic.sign(body, "k", NOW_MS)}, body, None, NOW)
+        [ev] = p.parse(body, received_at=NOW, correlation_id="c")
+        assert ev.provider == "generic"
+        assert not ev.is_synthetic
+        assert ev.simulation is None
+        assert ev.end_category == "normal"
+        assert ev.disconnection_reason == "caller_hangup"
+        assert ev.cost_source == "estimated"
+
+    def test_unconfigured_secret_is_503(self) -> None:
+        with pytest.raises(WebhookRejected) as exc:
+            GenericWebhookProvider(secret=None).verify({}, b"{}", None, NOW)
+        assert exc.value.status_code == 503
+
+    def test_status_implies_category(self) -> None:
+        body = synthetic_body(call={"call_id": "c9", "status": "not_connected", "end_reason": "busy"})
+        [ev] = GenericWebhookProvider(secret="k").parse(body, received_at=NOW, correlation_id="c")
+        assert ev.end_category == "not_connected"
+        assert ev.provenance["end_category"] == "derived"

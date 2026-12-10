@@ -40,14 +40,15 @@ class Settings(BaseSettings):
     sqs_send_timeout_seconds: float = 2.0
     sqs_max_send_attempts: int = 3
 
-    # --- Webhooks ---
+    # --- Webhooks / provider adapters ---
+    # Adapters are pluggable and opt-in. Core functionality never depends on a commercial provider.
+    enabled_providers: str = "synthetic,generic"
     max_webhook_body_bytes: int = 256 * 1024
     webhook_signature_tolerance_seconds: int = 300
-    retell_api_key: SecretStr | None = None  # the key with the "webhook" badge in Retell
-    retell_allowed_ips: str = ""  # optional comma-separated allowlist (Retell documents 100.20.5.228)
-    retell_store_transfer_events: bool = False
+    generic_webhook_secret: SecretStr | None = None  # voiceops.event/v1 senders (custom/self-hosted agents)
     synthetic_webhook_secret: SecretStr = SecretStr(DEV_SYNTHETIC_SECRET)
-    synthetic_provider_enabled: bool = True
+    retell_api_key: SecretStr | None = None  # optional Retell adapter: the API key with the webhook badge
+    retell_allowed_ips: str = ""  # optional comma-separated source IP allowlist
 
     # --- API security ---
     admin_api_token: SecretStr = SecretStr(DEV_ADMIN_TOKEN)
@@ -101,6 +102,10 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.cors_allow_origins.split(",") if o.strip()]
 
     @property
+    def provider_names(self) -> set[str]:
+        return {p.strip().lower() for p in self.enabled_providers.split(",") if p.strip()}
+
+    @property
     def retell_ip_allowlist(self) -> set[str]:
         return {ip.strip() for ip in self.retell_allowed_ips.split(",") if ip.strip()}
 
@@ -110,11 +115,11 @@ class Settings(BaseSettings):
             token = self.admin_api_token.get_secret_value()
             if token == DEV_ADMIN_TOKEN or len(token) < 32:
                 raise ValueError("ADMIN_API_TOKEN must be set to a random value of >= 32 chars in production")
-            if self.synthetic_provider_enabled and (
+            if "synthetic" in self.provider_names and (
                 self.synthetic_webhook_secret.get_secret_value() == DEV_SYNTHETIC_SECRET
             ):
                 raise ValueError(
-                    "SYNTHETIC_WEBHOOK_SECRET must be changed (or SYNTHETIC_PROVIDER_ENABLED=false) in production"
+                    "SYNTHETIC_WEBHOOK_SECRET must be changed (or synthetic removed from ENABLED_PROVIDERS) in production"
                 )
             if "*" in self.cors_origins:
                 raise ValueError("Wildcard CORS origins are not allowed in production")

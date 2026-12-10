@@ -1,29 +1,44 @@
 import pytest
 
-from voiceops.domain.classification import Outcome, classify, reason_category
+from voiceops.domain.classification import EndCategory, Outcome, classify
+from voiceops.providers.retell import end_category as retell_category
+
+N, NC, E, U = EndCategory.NORMAL, EndCategory.NOT_CONNECTED, EndCategory.ERROR, EndCategory.UNKNOWN
 
 
 @pytest.mark.parametrize(
-    ("status", "reason", "successful", "expected"),
+    ("status", "category", "successful", "expected"),
     [
         ("ongoing", None, None, Outcome.IN_PROGRESS),
         ("registered", None, None, Outcome.IN_PROGRESS),
-        ("ended", "user_hangup", None, Outcome.SUCCESSFUL),
-        ("ended", "agent_hangup", True, Outcome.SUCCESSFUL),
-        ("ended", "user_hangup", False, Outcome.UNSUCCESSFUL),
-        ("ended", "error_llm_websocket_lost_connection", None, Outcome.FAILED),
+        ("ended", N, None, Outcome.SUCCESSFUL),
+        ("ended", N, True, Outcome.SUCCESSFUL),
+        ("ended", None, None, Outcome.SUCCESSFUL),
+        ("ended", N, False, Outcome.UNSUCCESSFUL),
+        ("ended", E, None, Outcome.FAILED),
         ("error", None, None, Outcome.FAILED),
-        ("ended", "concurrency_limit_reached", True, Outcome.FAILED),
-        ("not_connected", "dial_no_answer", None, Outcome.NOT_CONNECTED),
-        (None, "dial_busy", None, Outcome.NOT_CONNECTED),
-        ("ended", "some_new_reason", None, Outcome.SUCCESSFUL),
-        (None, "error_some_new_failure", None, Outcome.FAILED),
+        ("ended", E, True, Outcome.FAILED),
+        ("not_connected", NC, None, Outcome.NOT_CONNECTED),
+        (None, NC, None, Outcome.NOT_CONNECTED),
+        ("ended", U, None, Outcome.SUCCESSFUL),
     ],
 )
-def test_classify(status: str | None, reason: str | None, successful: bool | None, expected: Outcome) -> None:
-    assert classify(status, reason, successful) is expected
+def test_classify(status, category, successful, expected) -> None:
+    assert classify(status, category, successful) is expected
 
 
-def test_reason_category_unknown() -> None:
-    assert reason_category("brand_new_value") == "unknown"
-    assert reason_category(None) == "none"
+@pytest.mark.parametrize(
+    ("reason", "category"),
+    [
+        ("user_hangup", N),
+        ("voicemail_reached", N),
+        ("dial_no_answer", NC),
+        ("concurrency_limit_reached", E),
+        ("error_llm_websocket_lost_connection", E),
+        ("error_brand_new_failure", E),
+        ("brand_new_value", U),
+        (None, None),
+    ],
+)
+def test_retell_reason_mapping(reason, category) -> None:
+    assert retell_category(reason) == category

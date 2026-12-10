@@ -17,6 +17,9 @@ import json
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from typing import Any
+
+from pydantic import ValidationError
 
 from voiceops.domain.events import NormalizedEvent
 
@@ -59,3 +62,8 @@ def ms_to_dt(value: int | float | None) -> datetime | None:
     if value is None:
         return None
     return datetime.fromtimestamp(float(value) / 1000.0, UTC)
+
+
+def safe_errors(exc: ValidationError) -> list[dict[str, Any]]:
+    """Validation errors without input values (which may contain PII)."""
+    return [{"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]} for e in exc.errors()[:20]]

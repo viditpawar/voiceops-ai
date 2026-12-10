@@ -28,12 +28,46 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from voiceops.domain.classification import EndCategory
 from voiceops.domain.events import CallStatus, EventType, LatencySummary, NormalizedEvent, Provenance
-from voiceops.providers.base import BaseVoiceProvider, WebhookRejected, ms_to_dt
+from voiceops.providers.base import BaseVoiceProvider, WebhookRejected, ms_to_dt, safe_errors
 
 SIGNATURE_HEADER = "x-retell-signature"
 _SIG_RE = re.compile(r"v=(\d+),d=([0-9a-f]{64})")
 PROCESSED_EVENTS = {e.value for e in EventType}
+# Retell disconnection_reason values grouped by category, per
+# https://docs.retellai.com/reliability/debug-call-disconnect (verified 2026-12).
+# Unknown future values map to "unknown" (or "error" when prefixed error_).
+NOT_CONNECTED_REASONS = frozenset({
+    "dial_busy", "dial_failed", "dial_no_answer", "invalid_destination",
+    "telephony_provider_permission_denied", "telephony_provider_unavailable", "sip_routing_error",
+    "marked_as_spam", "network_blocked", "user_declined",
+})
+ERROR_REASONS = frozenset({
+    "concurrency_limit_reached", "no_valid_payment", "credit_exhausted", "budget_reached", "scam_detected",
+    "error_llm_websocket_open", "error_llm_websocket_lost_connection", "error_llm_websocket_runtime",
+    "error_llm_websocket_corrupt_payload", "error_no_audio_received", "error_asr", "error_retell",
+    "error_unknown", "error_user_not_joined", "registered_call_timeout",
+})
+NORMAL_END_REASONS = frozenset({
+    "user_hangup", "agent_hangup", "user_requested_dnc", "user_requested_callback", "call_transfer",
+    "transfer_bridged", "transfer_cancelled", "call_take_over", "voicemail_reached", "ivr_reached",
+    "inactivity", "max_duration_reached", "no_concurrency_fallback", "manual_stopped",
+})
+
+
+def end_category(reason: str | None) -> EndCategory | None:
+    if reason is None:
+        return None
+    if reason in NOT_CONNECTED_REASONS:
+        return EndCategory.NOT_CONNECTED
+    if reason in ERROR_REASONS or reason.startswith("error_"):
+        return EndCategory.ERROR
+    if reason in NORMAL_END_REASONS:
+        return EndCategory.NORMAL
+    return EndCategory.UNKNOWN
+
+
 LATENCY_COMPONENTS = ("e2e", "llm", "tts", "asr", "knowledge_base", "s2s", "llm_websocket_network_rtt")
 
 
@@ -111,7 +145,7 @@ class RetellProvider(BaseVoiceProvider):
             hook = _RetellWebhook.model_validate(raw)
         except ValidationError as exc:
             raise WebhookRejected(
-                422, "invalid_payload", "Payload failed schema validation", _safe_errors(exc)
+                422, "invalid_payload", "Payload failed schema validation", safe_errors(exc)
             ) from exc
         if hook.event not in PROCESSED_EVENTS:
             return []
@@ -164,6 +198,7 @@ class RetellProvider(BaseVoiceProvider):
                 ended_at=ended_at,
                 duration_ms=duration_ms,
                 disconnection_reason=call.disconnection_reason,
+                end_category=end_category(call.disconnection_reason),
                 latency=latency,
                 call_successful=analysis.call_successful if analysis else None,
                 user_sentiment=analysis.user_sentiment if analysis else None,
@@ -197,8 +232,3 @@ def _latency(raw: dict[str, Any] | None) -> dict[str, LatencySummary]:
             except ValidationError:
                 continue
     return out
-
-
-def _safe_errors(exc: ValidationError) -> list[dict[str, Any]]:
-    # Never echo input values back (they may contain PII); return locations and messages only.
-    return [{"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]} for e in exc.errors()[:20]]

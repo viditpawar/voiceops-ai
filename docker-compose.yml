@@ -1,0 +1,172 @@
+# VoiceOps AI — local stack. No cloud account or paid API is required.
+#
+#   docker compose up -d --build        # core stack
+#   docker compose --profile tracing up -d   # + Jaeger for OpenTelemetry traces
+#
+# Ports bound to 127.0.0.1 only.
+
+name: voiceops
+
+x-backend: &backend
+  build:
+    context: ./apps/backend
+  image: voiceops-backend:local
+  env_file:
+    - path: .env
+      required: false
+  environment: &backend-env
+    APP_ENV: ${APP_ENV:-local}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    DATABASE_URL: postgresql+psycopg://voiceops:${POSTGRES_PASSWORD:-voiceops}@postgres:5432/voiceops
+    SQS_ENDPOINT_URL: http://elasticmq:9324
+    AWS_REGION: us-east-1
+    AWS_ACCESS_KEY_ID: local-not-a-secret
+    AWS_SECRET_ACCESS_KEY: local-not-a-secret
+    SIMULATION_TARGET_URL: http://api:8000
+    CORS_ALLOW_ORIGINS: http://localhost:3000
+  read_only: true
+  tmpfs:
+    - /tmp
+  security_opt:
+    - no-new-privileges:true
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: voiceops
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-voiceops}
+      POSTGRES_DB: voiceops
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/local/postgres-init.sql:/docker-entrypoint-initdb.d/10-test-db.sql:ro
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-55432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U voiceops -d voiceops"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  elasticmq:
+    image: softwaremill/elasticmq-native:1.6.16
+    volumes:
+      - ./infra/local/elasticmq.conf:/opt/elasticmq.conf:ro
+    ports:
+      - "127.0.0.1:${SQS_HOST_PORT:-59324}:9324"
+    healthcheck:
+      test: ["CMD-SHELL", "busybox wget -q -O /dev/null 'http://127.0.0.1:9324/?Action=ListQueues' || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    command: ["voiceops-api"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      elasticmq:
+        condition: service_healthy
+
+  worker:
+    <<: *backend
+    command: ["voiceops-worker"]
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9101/healthz', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      elasticmq:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./apps/web
+    image: voiceops-web:local
+    environment:
+      BACKEND_URL: http://api:8000
+      # Local demo only: the server-side proxy injects the admin token. See docs/threat-model.md.
+      DASHBOARD_AUTH_MODE: ${DASHBOARD_AUTH_MODE:-local}
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-local-dev-admin-token-change-me}
+      GRAFANA_URL: http://localhost:3001
+    ports:
+      - "127.0.0.1:3000:3000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.8.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - promdata:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:12.3.1
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/voiceops.json
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+  jaeger:
+    image: jaegertracing/jaeger:2.13.0
+    profiles: ["tracing"]
+    ports:
+      - "127.0.0.1:16686:16686"
+    restart: unless-stopped
+
+  # One-shot tools: `docker compose run --rm sim <command>`
+  sim:
+    <<: *backend
+    profiles: ["tools"]
+    entrypoint: ["voiceops-sim"]
+    command: ["--help"]
+    restart: "no"
+    environment:
+      <<: *backend-env
+      SIM_TARGET_URL: http://api:8000
+
+volumes:
+  pgdata:
+  promdata:

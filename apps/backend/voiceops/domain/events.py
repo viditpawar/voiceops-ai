@@ -17,6 +17,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from voiceops.domain.classification import EndCategory
+
 SCHEMA_VERSION = 1
 MAX_LATENCY_VALUES = 200
 
@@ -72,7 +74,7 @@ class LatencySummary(BaseModel):
 
 
 class SimulationDirective(BaseModel):
-    """Fault-injection instructions attached by the synthetic simulator.
+    """Fault-injection instructions attached by the synthetic simulator (failure lab).
     Honoured by the worker only when simulation is enabled and provider == synthetic."""
 
     scenario: str | None = None
@@ -103,7 +105,8 @@ class NormalizedEvent(BaseModel):
     started_at: datetime | None = None
     ended_at: datetime | None = None
     duration_ms: int | None = Field(default=None, ge=0)
-    disconnection_reason: str | None = Field(default=None, max_length=64)
+    disconnection_reason: str | None = Field(default=None, max_length=64)  # raw, provider vocabulary
+    end_category: EndCategory | None = None  # provider-neutral, mapped by the adapter
 
     latency: dict[str, LatencySummary] = Field(default_factory=dict)
 
