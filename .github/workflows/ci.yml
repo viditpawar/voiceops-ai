@@ -54,7 +54,7 @@ jobs:
         run: uv run mypy voiceops
       - name: Wait for the queue
         run: |
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             curl -fsS "http://127.0.0.1:9324/?Action=ListQueues" >/dev/null && exit 0
             sleep 2
           done
