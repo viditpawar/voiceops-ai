@@ -190,10 +190,16 @@ See [docs/reliability.md](docs/reliability.md).
 - The dashboard reaches the API only through a server-side allowlisted proxy. Tokens never
   reach the browser. Login uses an `HttpOnly`, `SameSite=Strict` session; mutations are
   same-origin only. CSP and the standard security headers are set.
-- Containers run as non-root with a read-only root filesystem. IAM has one least-privilege
-  role per service. The database is private and TLS-only.
+- Containers run as non-root with a read-only root filesystem. Each service has its own
+  least-privilege task and execution roles. The database is private and TLS-only; RDS
+  manages its password in Secrets Manager, and the app reads it at connect time, so no
+  password sits in Terraform state, task definitions or images. Production refuses to
+  deploy without HTTPS.
 - CI runs `pip-audit`, `npm audit` and a gitleaks scan of the full history. Actions are
-  pinned by SHA.
+  pinned by SHA, and base and service images by digest.
+- Three rounds of independent review (architecture, code and security, infrastructure)
+  are recorded finding by finding in
+  [docs/engineering-review.md](docs/engineering-review.md).
 
 The threats, mitigations and residual risks are in
 [docs/threat-model.md](docs/threat-model.md). This project claims no compliance

@@ -24,7 +24,8 @@ deduplicated), cross-region durability, and ordering between different calls.
 | What fails | What happens | Recovery |
 |---|---|---|
 | Queue unavailable | Gateway returns `503 queue_unavailable` with `Retry-After: 5`. Nothing is half-accepted. | Sender retries. `voiceops_webhooks_total{result="enqueue_failed"}` and the ALB 5xx alarm fire. |
-| Database unavailable | Gateway keeps accepting, because ingestion does not touch the database. The worker's transient failures trip the **circuit breaker**, which stops polling, so queued messages don't burn their retry budget. The backlog grows on the queue. | The breaker sends a single probe after the pause (15 s, doubling to a 60 s cap). On success it closes, and the backlog drains. |
+| Database unavailable | Gateway keeps accepting, because ingestion does not touch the database. The worker's transient failures trip the **circuit breaker**, which stops polling, so queued messages don't burn their retry budget. The backlog grows on the queue. | After the pause (15 s, doubling to a 60 s cap) exactly one probe message is processed; the others wait. A probe success closes the breaker and the backlog drains. Failures and successes from messages already in flight when it opened are ignored, so they can neither double the pause nor close it early. |
+| Acknowledgement fails after commit (`DeleteMessage` error) | The event is already applied. The worker logs a warning and counts it as `ack_failed`; it does not retry or dead-letter the message. | The redelivery is recorded as a `duplicate` attempt. |
 | Worker crash or kill | Messages in flight stay invisible until their visibility timeout (60 s) expires, then are redelivered. A message that committed before the crash is detected as a duplicate. | Automatic. No operator action. |
 | Transient processing error (DB timeout, lock timeout) | Visibility is extended to `min(120 s, 2 s · 2^(n-1))` with full jitter (floor 1 s), so retries spread out instead of stampeding. | After 5 attempts the worker dead-letters the message itself. SQS redrive at `maxReceiveCount = 8` is the safety net if a worker dies before it can. |
 | Permanent error (domain validation, unknown version, poison message) | Dead-lettered on the first attempt. Retrying can't help. | Inspect in the dashboard (Event processing → Dead-letter queue), fix the cause, then replay. |
@@ -34,16 +35,25 @@ deduplicated), cross-region durability, and ordering between different calls.
 
 ### Dead-letter queue and replay
 
-Dead-lettered messages keep their original body and gain `error_type`, `error_message`,
-`attempts` and `failed_at` attributes. The SQS DLQ is the source of truth, so inspection
-works even while PostgreSQL is down.
+Dead-lettered messages keep their original body and an allowlisted set of attributes
+(correlation ID, dedup key, provider, event type, trace context). They gain `error_type`
+and a single `failure` JSON attribute holding the error message, attempt count, failure
+time, worker ID and original message ID. Packing these into one attribute keeps every copy
+within SQS's limit of 10 message attributes, which the code also enforces before sending
+(ElasticMQ does not enforce it, so local tests would not catch a violation). The SQS DLQ
+is the source of truth, so inspection works even while PostgreSQL is down.
 
 - **Peek** (`GET /api/v1/dlq/messages`, admin) receives messages with a short visibility
   timeout and doesn't delete them.
 - **Replay** (`POST /api/v1/dlq/replay`, admin; selected messages or all) sends each
   message back to the main queue tagged `replay=true` *before* deleting it from the DLQ.
   A crash in between leaves a copy in both places, never in neither, and the duplicate is
-  absorbed by the dedup key. Every replay is recorded in `replay_runs` with the operator.
+  absorbed by the dedup key. Every replay is recorded in `replay_runs` with the operator,
+  committed as `started` *before* any message moves, so a database failure mid-replay
+  cannot leave an unaudited move.
+- A message reported `not_found` during a selected replay was not seen during that scan,
+  for example because a concurrent peek held it invisible. It is still in the DLQ;
+  retry the replay.
 - A message whose fault is in its payload (a poison message) fails again on replay and
   returns to the DLQ. That is the intended signal that the producer must be fixed.
 
@@ -156,7 +166,7 @@ Compose on one laptop, and every accepted event checked in the database afterwar
   database too often.
 - **SQS standard queues** can deliver duplicates and reorder messages. Both are handled,
   but they make queue depth approximate.
-- **One region.** RDS Multi-AZ is off in the example variables; turn it on for
+- **One region.** RDS Multi-AZ and per-AZ NAT gateways are off in the example variables (a Terraform `check` warns when production runs without them); turn them on for
   production.
 - **Login rate limiting is in memory.** The dashboard's login rate limiter is per process.
   With several dashboard tasks, an attacker gets that many times the attempts. See

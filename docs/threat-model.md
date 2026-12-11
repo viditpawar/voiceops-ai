@@ -92,6 +92,9 @@ flowchart LR
 | Tokens reaching the browser | The browser talks only to the dashboard's own origin. The BFF attaches tokens server-side. The CSP limits `connect-src` to `'self'`. |
 | Read endpoints exposed | The API is not routed publicly unless `expose_public_api = true`. Terraform always sets a read token, so reads need a bearer token even then. *Added during this review: the deployment originally left reads open.* |
 | Secrets in the repository | `.env.example` holds placeholders only. CI runs gitleaks over the full history; the three reviewed false positives are pinned by fingerprint in `.gitleaksignore`. |
+| Credentials in stored errors | A failed Slack delivery is recorded as `slack: HTTP <status>` or the exception class only, because the webhook URL is itself a credential and notification errors are readable by any read-token holder. *Found by the independent review.* |
+| Plain-HTTP login in production | Terraform refuses to plan `environment = "production"` without a certificate and a domain name; HTTP then redirects to HTTPS and session cookies are `Secure`. *Found by the independent review: production previously defaulted to HTTP.* |
+| Database password in state or images | RDS manages the master password in Secrets Manager. The application reads it at connect time (60 s cache, refreshed on an authentication failure), so rotation needs no restart and no password is in Terraform state, task definitions or images. |
 | Verbose errors | One error envelope (`code`, `message`, `correlation_id`). No stack traces in responses. `/docs` and `/metrics` are not routed by the load balancer. |
 | Clickjacking, MIME sniffing, referrer leaks | Dashboard: CSP `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`. API: same baseline headers plus `Cache-Control: no-store`. |
 
@@ -109,7 +112,7 @@ flowchart LR
 | Threat | Mitigation |
 |---|---|
 | Container escape impact | Images run as uid 10001 with a read-only root filesystem (Terraform), `/tmp` as an ephemeral volume, no ECS Exec, and init process enabled. |
-| Over-broad cloud permissions | One role per service: API can send to the events queue and inspect or replay the DLQ; worker can consume events and send to the DLQ; dashboard and migration tasks have **no** AWS permissions. The execution role reads only this deployment's secrets. |
+| Over-broad cloud permissions | Task roles: the API can send to the events queue and inspect or replay the DLQ; the worker can consume events and send to the DLQ; the API, worker and migration tasks can read the RDS-managed database secret and nothing else; the dashboard has **no** AWS permissions. Execution roles are per service too: each pulls only its own image, writes only its own log group, and reads only the secrets injected into it. |
 | Network reach | Security groups allow only ALB → API:8000 and web:3000, web → API:8000, and API/worker → DB:5432. The database is not publicly accessible and requires TLS (`rds.force_ssl`). |
 | Supply chain | Lockfiles (`uv.lock`, `package-lock.json`). CI runs `pip-audit` and `npm audit`. GitHub Actions are pinned by commit SHA. ECR scans on push and uses immutable tags. |
 
@@ -137,3 +140,14 @@ Terraform deployment hard-codes password mode.
    remains the primary control.
 7. **The Terraform has been validated but not applied.** Review it before using it in a
    real account (see [deployment.md](deployment.md)).
+8. **Runtime tasks connect as the database master user**, over TLS that is required but
+   whose hostname is not verified (`sslmode=require`). A restricted application role
+   and `sslmode=verify-full` with the RDS CA bundle are the next steps.
+9. **Free-form identifiers are stored as sent.** A sender that uses a phone number as a
+   call or agent ID will have it stored. The generic spec requires opaque identifiers,
+   and correlation IDs without a letter are refused so a phone number is never logged.
+   The adapter cannot reliably tell an ID from personal data without rejecting legitimate
+   IDs.
+
+Findings from the independent review, and how each was resolved, are in
+[engineering-review.md](engineering-review.md).
