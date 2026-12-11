@@ -1,5 +1,6 @@
-# Least privilege: one execution role (pull images, write logs, read only this app's
-# secrets) and one task role per service with exactly the queue actions it performs.
+# Least privilege. Each service has its own execution role (pull its own image, write its
+# own log group, read only the secrets injected into it) and its own task role with exactly
+# the AWS actions its code performs.
 
 data "aws_iam_policy_document" "ecs_tasks_assume" {
   statement {
@@ -16,30 +17,91 @@ data "aws_iam_policy_document" "ecs_tasks_assume" {
   }
 }
 
-# --- Execution role ------------------------------------------------------------
+# --- Execution roles (one per service) --------------------------------------------
+
+locals {
+  # Secrets injected into each container by ECS (see ecs.tf).
+  service_secrets = {
+    api = merge(
+      {
+        ADMIN_API_TOKEN          = aws_secretsmanager_secret.app["admin-api-token"].arn
+        READ_API_TOKEN           = aws_secretsmanager_secret.app["read-api-token"].arn
+        GENERIC_WEBHOOK_SECRET   = aws_secretsmanager_secret.app["generic-webhook-secret"].arn
+        SYNTHETIC_WEBHOOK_SECRET = aws_secretsmanager_secret.app["synthetic-webhook-secret"].arn
+      },
+      local.retell ? { RETELL_API_KEY = var.retell_api_key_secret_arn } : {},
+    )
+    worker = {
+      ADMIN_API_TOKEN = aws_secretsmanager_secret.app["admin-api-token"].arn
+      READ_API_TOKEN  = aws_secretsmanager_secret.app["read-api-token"].arn
+    }
+    web = {
+      ADMIN_API_TOKEN          = aws_secretsmanager_secret.app["admin-api-token"].arn
+      READ_API_TOKEN           = aws_secretsmanager_secret.app["read-api-token"].arn
+      DASHBOARD_PASSWORD       = aws_secretsmanager_secret.app["dashboard-password"].arn
+      DASHBOARD_SESSION_SECRET = aws_secretsmanager_secret.app["dashboard-session-secret"].arn
+    }
+    migrate = {}
+  }
+  service_repository = { api = "backend", worker = "backend", migrate = "backend", web = "web" }
+}
 
 resource "aws_iam_role" "execution" {
-  name               = "${local.name}-ecs-execution"
+  for_each           = local.service_repository
+  name               = "${local.name}-${each.key}-execution"
   assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
 }
 
-resource "aws_iam_role_policy_attachment" "execution_managed" {
-  role       = aws_iam_role.execution.name
-  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
-}
+data "aws_iam_policy_document" "execution" {
+  for_each = local.service_repository
 
-data "aws_iam_policy_document" "execution_secrets" {
   statement {
-    sid       = "ReadAppSecrets"
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = [for s in aws_secretsmanager_secret.app : s.arn]
+    sid       = "EcrAuth"
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"] # this action has no resource-level permissions
+  }
+  statement {
+    sid       = "PullOwnImage"
+    actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"]
+    resources = [aws_ecr_repository.this[each.value].arn]
+  }
+  statement {
+    sid       = "WriteOwnLogs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.service[each.key].arn}:*"]
+  }
+  dynamic "statement" {
+    for_each = length(local.service_secrets[each.key]) > 0 ? [1] : []
+    content {
+      sid       = "ReadInjectedSecrets"
+      actions   = ["secretsmanager:GetSecretValue"]
+      resources = distinct(values(local.service_secrets[each.key]))
+    }
   }
 }
 
-resource "aws_iam_role_policy" "execution_secrets" {
-  name   = "read-app-secrets"
-  role   = aws_iam_role.execution.id
-  policy = data.aws_iam_policy_document.execution_secrets.json
+resource "aws_iam_role_policy" "execution" {
+  for_each = local.service_repository
+  name     = "pull-log-secrets"
+  role     = aws_iam_role.execution[each.key].id
+  policy   = data.aws_iam_policy_document.execution[each.key].json
+}
+
+# --- Database credential (read at connection time by api, worker and migrate) ------
+
+data "aws_iam_policy_document" "db_secret" {
+  statement {
+    sid       = "ReadDatabasePassword"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [local.db_secret_arn]
+  }
+}
+
+resource "aws_iam_role_policy" "db_secret" {
+  for_each = { api = aws_iam_role.api.id, worker = aws_iam_role.worker.id, migrate = aws_iam_role.migrate.id }
+  name     = "read-database-password"
+  role     = each.value
+  policy   = data.aws_iam_policy_document.db_secret.json
 }
 
 # --- API task role: enqueue webhooks; inspect and replay the DLQ ----------------
@@ -106,7 +168,14 @@ resource "aws_iam_role_policy" "worker" {
   policy = data.aws_iam_policy_document.worker.json
 }
 
-# --- Dashboard and migration task roles: no AWS API access -----------------------
+# --- Migration task role: database password only ---------------------------------
+
+resource "aws_iam_role" "migrate" {
+  name               = "${local.name}-migrate-task"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+}
+
+# --- Dashboard task role: no AWS API access ----------------------------------------
 
 resource "aws_iam_role" "no_access" {
   name               = "${local.name}-no-aws-access"

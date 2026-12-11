@@ -4,15 +4,16 @@ variable "project" {
   default     = "voiceops"
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{1,20}$", var.project))
-    error_message = "project must be 2-21 lowercase letters, digits or hyphens."
+    # Longest derived name is "<project>-production-web" for a target group (limit 32).
+    condition     = can(regex("^[a-z][a-z0-9-]{1,15}$", var.project))
+    error_message = "project must be 2-16 lowercase letters, digits or hyphens."
   }
 }
 
 variable "environment" {
-  description = "Deployment environment (used in names and tags)."
+  description = "Deployment environment (used in names and tags). Production requires certificate_arn and domain_name."
   type        = string
-  default     = "production"
+  default     = "staging"
 
   validation {
     condition     = contains(["staging", "production"], var.environment)
@@ -69,8 +70,26 @@ variable "certificate_arn" {
   default     = null
 }
 
+variable "domain_name" {
+  description = "Public hostname (matching the certificate) that DNS points at the load balancer. Used for URLs and CORS."
+  type        = string
+  default     = null
+}
+
 variable "expose_public_api" {
   description = "Also route /api/v1/* on the load balancer to the API (bearer-token protected). The dashboard does not need it."
+  type        = bool
+  default     = false
+}
+
+# --- Rollout -----------------------------------------------------------------
+
+variable "deploy_services" {
+  description = <<-EOT
+    Run the ECS services. Leave false for the first apply (repositories, database and queues
+    only), push both images and run the migration task, then set true. Services started
+    before their images exist fail to pull, and an API started before migrations has no schema.
+  EOT
   type        = bool
   default     = false
 }
@@ -91,6 +110,12 @@ variable "enabled_providers" {
   default     = "generic"
 }
 
+variable "retell_api_key_secret_arn" {
+  description = "ARN of a Secrets Manager secret holding the Retell API key. Required when enabled_providers includes retell."
+  type        = string
+  default     = null
+}
+
 variable "dashboard_username" {
   description = "Operator username for the dashboard (password is generated into Secrets Manager)."
   type        = string
@@ -98,7 +123,7 @@ variable "dashboard_username" {
 }
 
 variable "secrets_version" {
-  description = "Increment to regenerate every generated secret (database password, tokens, webhook secrets)."
+  description = "Increment to regenerate every generated secret (tokens, webhook secrets, dashboard credentials). The database password is managed and rotated by RDS."
   type        = number
   default     = 1
 }
@@ -138,6 +163,13 @@ variable "worker" {
     concurrency = number
   })
   default = { cpu = 512, memory = 1024, min_count = 1, max_count = 8, concurrency = 8 }
+
+  validation {
+    # Scale-out triggers on a backlog threshold, so with zero workers a small backlog would
+    # never be processed.
+    condition     = var.worker.min_count >= 1 && var.worker.max_count >= var.worker.min_count
+    error_message = "worker.min_count must be at least 1 and no greater than max_count."
+  }
 }
 
 variable "web" {

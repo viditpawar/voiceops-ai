@@ -26,6 +26,20 @@ output "secret_arns" {
   value       = { for k, s in aws_secretsmanager_secret.app : k => s.arn }
 }
 
+output "database_secret_arn" {
+  description = "RDS-managed master credential (rotated by RDS; the services read it at connection time)."
+  value       = local.db_secret_arn
+}
+
+output "next_steps" {
+  description = "Rollout order for a new environment."
+  value = var.deploy_services ? "Services are running. Release by pushing new image tags, running migrate_command, then applying a new image_tag." : join(" ", [
+    "1) Push both images tagged ${var.image_tag} to the ecr_repositories.",
+    "2) Run migrate_command and check it exits 0.",
+    "3) Set deploy_services = true and apply again.",
+  ])
+}
+
 output "cluster_name" {
   value = aws_ecs_cluster.this.name
 }

@@ -52,7 +52,8 @@ placeholders only. The important ones:
 | `APP_ENV` | `local` | `production` enforces a strong admin token, a changed synthetic secret and no wildcard CORS, and disables simulation |
 | `ENABLED_PROVIDERS` | `synthetic,generic` | Adapters served at `/webhooks/{name}` |
 | `GENERIC_WEBHOOK_SECRET`, `SYNTHETIC_WEBHOOK_SECRET` | dev values | HMAC secrets |
-| `ADMIN_API_TOKEN`, `READ_API_TOKEN` | dev admin token / unset | API authentication; reads are open when no read token is set |
+| `ADMIN_API_TOKEN`, `READ_API_TOKEN` | dev admin token / unset | API authentication. Reads are open when no read token is set; production requires one |
+| `DATABASE_URL`, `DATABASE_PASSWORD`, `DATABASE_PASSWORD_SECRET_ARN` | local database | Connection URL, plus an optional password supplied separately, either directly or read from Secrets Manager at connect time |
 | `WORKER_CONCURRENCY`, `WORKER_MAX_ATTEMPTS` | 8, 5 | Worker parallelism and retry budget |
 | `WORKER_CIRCUIT_BREAKER_PAUSE_SECONDS`, `…_MAX_PAUSE_SECONDS` | 15, 60 | Pause applied after repeated database failures |
 | `EVENT_RETENTION_DAYS`, `ATTEMPT_RETENTION_DAYS` | 30, 30 | Retention |
@@ -73,12 +74,15 @@ DLQ, ECR, Secrets Manager, IAM, alarms. CI checks it with `terraform fmt -check`
 
 ### First deployment
 
+A new environment takes two applies, so that no service starts before its image and its
+database schema exist.
+
 ```bash
 cd infra/terraform
-cp terraform.tfvars.example terraform.tfvars        # region, environment, certificate, sizes
+cp terraform.tfvars.example terraform.tfvars        # region, environment, domain, certificate, sizes
 # Configure the S3 backend in versions.tf (encrypted bucket with state locking).
 terraform init
-terraform plan -out tfplan                         # review it
+terraform plan -out tfplan                         # deploy_services = false; review the plan
 terraform apply tfplan
 ```
 
@@ -95,13 +99,14 @@ Then:
    ```
 
 2. **Run migrations** with the command in `terraform output migrate_command`. It's a
-   one-off Fargate task running `alembic upgrade head`.
-3. **DNS and TLS.** Point your domain at `load_balancer_dns_name`, with an ACM
-   certificate in `certificate_arn`. Without a certificate the ALB serves plain HTTP,
-   which is acceptable only for a short staging test.
-4. **Sign in.** Read the dashboard password from Secrets Manager
+   one-off Fargate task running `alembic upgrade head`. Check that it exits 0.
+3. **Start the services.** Set `deploy_services = true`, then plan and apply again.
+4. **DNS and TLS.** Point `domain_name` at `load_balancer_dns_name`, using the ACM
+   certificate in `certificate_arn`. Production refuses to plan without both. Staging
+   without a certificate serves plain HTTP, which is acceptable only for a short test.
+5. **Sign in.** Read the dashboard password from Secrets Manager
    (`<project>-<environment>/dashboard-password`).
-5. **Connect senders.** Configure them to post to `<webhook_base_url>/generic` (or another
+6. **Connect senders.** Configure them to post to `<webhook_base_url>/generic` (or another
    enabled adapter), using the secret from `<project>-<environment>/generic-webhook-secret`.
 
 ### Releasing a new version
@@ -119,9 +124,10 @@ creates no cloud resources or deployments without explicit approval.
 
 ### Operations
 
-- **Secrets rotation.** Bump `secrets_version` and apply. Every generated secret
-  rotates, and services pick up the new values when their tasks restart.
-  ([ADR-0008](adr/0008-no-secrets-in-terraform-state.md))
+- **Secrets rotation.** Bump `secrets_version` and apply. Every generated token and
+  webhook secret rotates; force a new deployment of each service so the tasks pick them
+  up. The database password is rotated by RDS, and the services read it at connection
+  time, so no restart is needed. ([ADR-0008](adr/0008-no-secrets-in-terraform-state.md))
 - **Scaling.** The API scales on CPU (target 60%, from 2 up to `api.max_count`).
   Workers scale on queue backlog (`worker_scale_out_backlog`, from 1 up to
   `worker.max_count`). The dashboard has a fixed task count.
@@ -138,7 +144,8 @@ There are no dollar figures here, because they depend on region, usage and curre
 pricing. Use the AWS Pricing Calculator with your own values. The fixed monthly costs
 come mainly from:
 
-1. **NAT gateways.** One per AZ by default; `single_nat_gateway = true` keeps one. Data
+1. **NAT gateways.** One shared gateway by default (`single_nat_gateway = true`); one per
+   AZ (recommended for production) multiplies this cost by `az_count`. Data
    processed through NAT is billed per GB, which is why the VPC has SQS and S3 endpoints.
 2. **RDS.** Instance class, storage, Multi-AZ (which doubles the instance cost) and
    Performance Insights retention.

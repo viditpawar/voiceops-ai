@@ -79,13 +79,10 @@ resource "aws_db_parameter_group" "this" {
   }
 }
 
-# Generated per apply and written through write-only arguments, so the password is never
-# stored in Terraform state. Bump var.secrets_version to rotate.
-ephemeral "random_password" "db" {
-  length  = 40
-  special = false
-}
-
+# The master password is generated, stored and rotated by RDS in Secrets Manager
+# (manage_master_user_password): it never passes through Terraform, and a failed or partial
+# apply can't leave the database and the application holding different passwords. The
+# services read it at connection time, so rotation needs no restart.
 resource "aws_db_instance" "this" {
   identifier                          = local.name
   engine                              = "postgres"
@@ -97,8 +94,7 @@ resource "aws_db_instance" "this" {
   storage_encrypted                   = true
   db_name                             = "voiceops"
   username                            = "voiceops"
-  password_wo                         = ephemeral.random_password.db.result
-  password_wo_version                 = var.secrets_version
+  manage_master_user_password         = true
   db_subnet_group_name                = aws_db_subnet_group.this.name
   parameter_group_name                = aws_db_parameter_group.this.name
   vpc_security_group_ids              = [aws_security_group.db.id]
@@ -136,11 +132,21 @@ resource "aws_ecr_lifecycle_policy" "this" {
   for_each   = aws_ecr_repository.this
   repository = each.value.name
   policy = jsonencode({
-    rules = [{
-      rulePriority = 1
-      description  = "Keep the 30 most recent images"
-      selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = 30 }
-      action       = { type = "expire" }
-    }]
+    # Untagged layers go quickly. Tagged releases are kept far beyond any plausible rollback
+    # window: a count rule must never expire the tag a running service still references.
+    rules = [
+      {
+        rulePriority = 1
+        description  = "Expire untagged images after 7 days"
+        selection    = { tagStatus = "untagged", countType = "sinceImagePushed", countUnit = "days", countNumber = 7 }
+        action       = { type = "expire" }
+      },
+      {
+        rulePriority = 2
+        description  = "Keep the 200 most recent tagged images"
+        selection    = { tagStatus = "tagged", tagPatternList = ["*"], countType = "imageCountMoreThan", countNumber = 200 }
+        action       = { type = "expire" }
+      },
+    ]
   })
 }

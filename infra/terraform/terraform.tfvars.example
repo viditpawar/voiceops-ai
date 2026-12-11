@@ -1,12 +1,21 @@
-# Copy to terraform.tfvars (git-ignored) and adjust. No secrets belong here: every
-# credential is generated into AWS Secrets Manager by Terraform.
+# Copy to terraform.tfvars (git-ignored) and adjust. No secrets belong here. Tokens and
+# webhook secrets are generated into Secrets Manager by Terraform, the database password is
+# managed by RDS, and the optional Retell key is referenced by ARN.
 
 project     = "voiceops"
 environment = "staging"
 aws_region  = "us-east-1"
 
-# ACM certificate for your domain (required for production; HTTP-only without it).
+# Public hostname and its ACM certificate. Both are required for production
+# (without a certificate the load balancer serves plain HTTP).
+# domain_name     = "voiceops.example.com"
 # certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/00000000-0000-0000-0000-000000000000"
+
+# First apply: false (infrastructure only). Push images, run the migration, then set true.
+deploy_services = false
+
+# Production: one NAT gateway per AZ, and Multi-AZ RDS below.
+single_nat_gateway = true
 
 # Restrict who can reach the load balancer if your voice platform publishes source IPs.
 allowed_ingress_cidrs = ["0.0.0.0/0"]
@@ -15,6 +24,9 @@ allowed_ingress_cidrs = ["0.0.0.0/0"]
 image_tag = "0000000"
 
 enabled_providers = "generic"
+# To enable the optional Retell adapter, store its API key in Secrets Manager yourself:
+# enabled_providers         = "generic,retell"
+# retell_api_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:voiceops/retell-api-key-AbCdEf"
 
 # alarm_email = "oncall@example.com"
 

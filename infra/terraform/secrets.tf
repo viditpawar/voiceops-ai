@@ -14,7 +14,7 @@ locals {
 }
 
 resource "aws_secretsmanager_secret" "app" {
-  for_each                = setunion(local.generated_secrets, ["database-url"])
+  for_each                = local.generated_secrets
   name                    = "${local.name}/${each.key}"
   recovery_window_in_days = 7
 }
@@ -32,10 +32,12 @@ resource "aws_secretsmanager_secret_version" "app" {
   secret_string_wo_version = var.secrets_version
 }
 
-resource "aws_secretsmanager_secret_version" "database_url" {
-  secret_id                = aws_secretsmanager_secret.app["database-url"].id
-  secret_string_wo         = "postgresql+psycopg://${aws_db_instance.this.username}:${ephemeral.random_password.db.result}@${aws_db_instance.this.address}:${aws_db_instance.this.port}/${aws_db_instance.this.db_name}?sslmode=require"
-  secret_string_wo_version = var.secrets_version
+locals {
+  # The RDS-managed master secret (JSON with username and password), read by the
+  # application at connection time.
+  db_secret_arn = aws_db_instance.this.master_user_secret[0].secret_arn
+  # No password in the URL: it comes from db_secret_arn.
+  database_url = "postgresql+psycopg://${aws_db_instance.this.username}@${aws_db_instance.this.address}:${aws_db_instance.this.port}/${aws_db_instance.this.db_name}?sslmode=require"
 }
 
 # Optional: create the Slack webhook secret by hand, then reference it here.

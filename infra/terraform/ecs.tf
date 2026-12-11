@@ -40,15 +40,13 @@ locals {
     { name = "CORS_ALLOW_ORIGINS", value = local.public_url },
     { name = "TRUST_FORWARDED_FOR", value = "true" },
     { name = "SIMULATION_ENABLED", value = "false" },
+    { name = "DATABASE_URL", value = local.database_url },
+    { name = "DATABASE_PASSWORD_SECRET_ARN", value = local.db_secret_arn },
   ]
 
-  backend_secrets = [
-    { name = "DATABASE_URL", valueFrom = aws_secretsmanager_secret.app["database-url"].arn },
-    { name = "ADMIN_API_TOKEN", valueFrom = aws_secretsmanager_secret.app["admin-api-token"].arn },
-    { name = "READ_API_TOKEN", valueFrom = aws_secretsmanager_secret.app["read-api-token"].arn },
-    { name = "GENERIC_WEBHOOK_SECRET", valueFrom = aws_secretsmanager_secret.app["generic-webhook-secret"].arn },
-    { name = "SYNTHETIC_WEBHOOK_SECRET", valueFrom = aws_secretsmanager_secret.app["synthetic-webhook-secret"].arn },
-  ]
+  # ECS "secrets" blocks built from the per-service map in iam.tf.
+  container_secrets = { for svc, m in local.service_secrets : svc => [for k, arn in m : { name = k, valueFrom = arn }] }
+
 
   tmp_volume = [{ sourceVolume = "tmp", containerPath = "/tmp", readOnly = false }]
 
@@ -67,7 +65,7 @@ resource "aws_ecs_task_definition" "api" {
   network_mode             = "awsvpc"
   cpu                      = var.api.cpu
   memory                   = var.api.memory
-  execution_role_arn       = aws_iam_role.execution.arn
+  execution_role_arn       = aws_iam_role.execution["api"].arn
   task_role_arn            = aws_iam_role.api.arn
 
   runtime_platform {
@@ -86,7 +84,7 @@ resource "aws_ecs_task_definition" "api" {
     essential    = true
     portMappings = [{ name = "api", containerPort = 8000, protocol = "tcp", appProtocol = "http" }]
     environment  = local.backend_env
-    secrets      = local.backend_secrets
+    secrets      = local.container_secrets["api"]
     mountPoints  = local.tmp_volume
     healthCheck = {
       command     = ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
@@ -104,7 +102,7 @@ resource "aws_ecs_service" "api" {
   name                   = "api"
   cluster                = aws_ecs_cluster.this.id
   task_definition        = aws_ecs_task_definition.api.arn
-  desired_count          = var.api.desired_count
+  desired_count          = var.deploy_services ? var.api.desired_count : 0
   launch_type            = "FARGATE"
   propagate_tags         = "SERVICE"
   enable_execute_command = false
@@ -143,7 +141,9 @@ resource "aws_ecs_service" "api" {
     ignore_changes = [desired_count] # owned by autoscaling
   }
 
-  depends_on = [aws_lb_listener.http]
+  # The target group must be attached to the load balancer (through the listener rule)
+  # before the service is created, and tasks need their permissions and secrets.
+  depends_on = [aws_lb_listener.http, aws_lb_listener_rule.api, aws_iam_role_policy.execution, aws_iam_role_policy.db_secret, aws_iam_role_policy.api, aws_iam_role_policy.worker, aws_secretsmanager_secret_version.app]
 }
 
 # --- Worker ------------------------------------------------------------------------
@@ -154,7 +154,7 @@ resource "aws_ecs_task_definition" "worker" {
   network_mode             = "awsvpc"
   cpu                      = var.worker.cpu
   memory                   = var.worker.memory
-  execution_role_arn       = aws_iam_role.execution.arn
+  execution_role_arn       = aws_iam_role.execution["worker"].arn
   task_role_arn            = aws_iam_role.worker.arn
 
   runtime_platform {
@@ -172,7 +172,7 @@ resource "aws_ecs_task_definition" "worker" {
     command     = ["voiceops-worker"]
     essential   = true
     environment = concat(local.backend_env, [{ name = "WORKER_CONCURRENCY", value = tostring(var.worker.concurrency) }])
-    secrets     = local.backend_secrets
+    secrets     = local.container_secrets["worker"]
     mountPoints = local.tmp_volume
     healthCheck = {
       command     = ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9101/healthz', timeout=2)"]
@@ -191,7 +191,7 @@ resource "aws_ecs_service" "worker" {
   name                   = "worker"
   cluster                = aws_ecs_cluster.this.id
   task_definition        = aws_ecs_task_definition.worker.arn
-  desired_count          = var.worker.min_count
+  desired_count          = var.deploy_services ? var.worker.min_count : 0
   launch_type            = "FARGATE"
   propagate_tags         = "SERVICE"
   enable_execute_command = false
@@ -210,6 +210,8 @@ resource "aws_ecs_service" "worker" {
   lifecycle {
     ignore_changes = [desired_count]
   }
+
+  depends_on = [aws_iam_role_policy.execution, aws_iam_role_policy.db_secret, aws_iam_role_policy.api, aws_iam_role_policy.worker, aws_secretsmanager_secret_version.app]
 }
 
 # --- Dashboard -------------------------------------------------------------------------
@@ -220,7 +222,7 @@ resource "aws_ecs_task_definition" "web" {
   network_mode             = "awsvpc"
   cpu                      = var.web.cpu
   memory                   = var.web.memory
-  execution_role_arn       = aws_iam_role.execution.arn
+  execution_role_arn       = aws_iam_role.execution["web"].arn
   task_role_arn            = aws_iam_role.no_access.arn
 
   runtime_platform {
@@ -247,12 +249,7 @@ resource "aws_ecs_task_definition" "web" {
       { name = "DASHBOARD_USERNAME", value = var.dashboard_username },
       { name = "DASHBOARD_SECURE_COOKIES", value = local.https ? "true" : "false" },
     ]
-    secrets = [
-      { name = "ADMIN_API_TOKEN", valueFrom = aws_secretsmanager_secret.app["admin-api-token"].arn },
-      { name = "READ_API_TOKEN", valueFrom = aws_secretsmanager_secret.app["read-api-token"].arn },
-      { name = "DASHBOARD_PASSWORD", valueFrom = aws_secretsmanager_secret.app["dashboard-password"].arn },
-      { name = "DASHBOARD_SESSION_SECRET", valueFrom = aws_secretsmanager_secret.app["dashboard-session-secret"].arn },
-    ]
+    secrets     = local.container_secrets["web"]
     mountPoints = concat(local.tmp_volume, [{ sourceVolume = "next-cache", containerPath = "/app/.next/cache", readOnly = false }])
     healthCheck = {
       command     = ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/healthz >/dev/null || exit 1"]
@@ -269,7 +266,7 @@ resource "aws_ecs_service" "web" {
   name                   = "web"
   cluster                = aws_ecs_cluster.this.id
   task_definition        = aws_ecs_task_definition.web.arn
-  desired_count          = var.web.desired_count
+  desired_count          = var.deploy_services ? var.web.desired_count : 0
   launch_type            = "FARGATE"
   propagate_tags         = "SERVICE"
   enable_execute_command = false
@@ -297,7 +294,9 @@ resource "aws_ecs_service" "web" {
     rollback = true
   }
 
-  depends_on = [aws_lb_listener.http]
+  # The web target group is attached through the HTTPS listener when TLS is on. The API's
+  # Service Connect endpoint must exist before dashboard tasks start, or they can't resolve it.
+  depends_on = [aws_lb_listener.http, aws_lb_listener.https, aws_ecs_service.api, aws_iam_role_policy.execution, aws_iam_role_policy.db_secret, aws_iam_role_policy.api, aws_iam_role_policy.worker, aws_secretsmanager_secret_version.app]
 }
 
 # --- Migrations (one-off task; see outputs.migrate_command) -----------------------------
@@ -308,19 +307,23 @@ resource "aws_ecs_task_definition" "migrate" {
   network_mode             = "awsvpc"
   cpu                      = 256
   memory                   = 512
-  execution_role_arn       = aws_iam_role.execution.arn
-  task_role_arn            = aws_iam_role.no_access.arn
+  execution_role_arn       = aws_iam_role.execution["migrate"].arn
+  task_role_arn            = aws_iam_role.migrate.arn
 
   volume {
     name = "tmp"
   }
 
   container_definitions = jsonencode([merge(local.hardening, {
-    name             = "migrate"
-    image            = local.backend_image
-    command          = ["alembic", "upgrade", "head"]
-    essential        = true
-    secrets          = [{ name = "DATABASE_URL", valueFrom = aws_secretsmanager_secret.app["database-url"].arn }]
+    name      = "migrate"
+    image     = local.backend_image
+    command   = ["alembic", "upgrade", "head"]
+    essential = true
+    environment = [
+      { name = "AWS_REGION", value = var.aws_region },
+      { name = "DATABASE_URL", value = local.database_url },
+      { name = "DATABASE_PASSWORD_SECRET_ARN", value = local.db_secret_arn },
+    ]
     mountPoints      = local.tmp_volume
     logConfiguration = local.log_config["migrate"]
   })])
@@ -332,8 +335,8 @@ resource "aws_appautoscaling_target" "api" {
   service_namespace  = "ecs"
   resource_id        = "service/${aws_ecs_cluster.this.name}/${aws_ecs_service.api.name}"
   scalable_dimension = "ecs:service:DesiredCount"
-  min_capacity       = var.api.desired_count
-  max_capacity       = var.api.max_count
+  min_capacity       = var.deploy_services ? var.api.desired_count : 0
+  max_capacity       = var.deploy_services ? var.api.max_count : 0
 }
 
 resource "aws_appautoscaling_policy" "api_cpu" {
@@ -357,8 +360,8 @@ resource "aws_appautoscaling_target" "worker" {
   service_namespace  = "ecs"
   resource_id        = "service/${aws_ecs_cluster.this.name}/${aws_ecs_service.worker.name}"
   scalable_dimension = "ecs:service:DesiredCount"
-  min_capacity       = var.worker.min_count
-  max_capacity       = var.worker.max_count
+  min_capacity       = var.deploy_services ? var.worker.min_count : 0
+  max_capacity       = var.deploy_services ? var.worker.max_count : 0
 }
 
 # Workers scale on backlog, not CPU: a stalled database keeps CPU low while the queue grows.
