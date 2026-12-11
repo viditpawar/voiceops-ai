@@ -17,7 +17,9 @@ x-backend: &backend
   environment: &backend-env
     APP_ENV: ${APP_ENV:-local}
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
-    DATABASE_URL: postgresql+psycopg://voiceops:${POSTGRES_PASSWORD:-voiceops}@postgres:5432/voiceops
+    # Password passed separately so characters like @ or / can't break URL parsing.
+    DATABASE_URL: postgresql+psycopg://voiceops@postgres:5432/voiceops
+    DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-voiceops}
     SQS_ENDPOINT_URL: http://elasticmq:9324
     AWS_REGION: us-east-1
     AWS_ACCESS_KEY_ID: local-not-a-secret

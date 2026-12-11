@@ -5,6 +5,7 @@ from sqlalchemy import create_engine, pool
 
 from voiceops.config import get_settings
 from voiceops.db.models import Base
+from voiceops.db.session import attach_password_source
 
 config = context.config
 if config.config_file_name is not None:
@@ -25,6 +26,8 @@ def run_migrations_offline() -> None:
 
 def run_migrations_online() -> None:
     engine = create_engine(_url(), poolclass=pool.NullPool)
+    if not config.get_main_option("sqlalchemy.url"):
+        attach_password_source(engine, get_settings())
     with engine.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
         with context.begin_transaction():

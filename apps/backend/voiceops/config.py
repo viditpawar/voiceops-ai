@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     # Optional: injected separately (e.g. an RDS-managed secret) and set on the URL, so the
     # password never has to be embedded in, or percent-encoded into, DATABASE_URL.
     database_password: SecretStr | None = None
+    # Optional: a Secrets Manager secret (JSON with a "password" key, e.g. the RDS-managed
+    # master secret) read at connection time, so rotation needs no restart.
+    database_password_secret_arn: str | None = None
     db_pool_size: int = 10
     db_statement_timeout_ms: int = 15_000
 
