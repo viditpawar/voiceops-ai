@@ -123,6 +123,20 @@ make stream    # live synthetic traffic for 10 minutes
 On Windows without `make`, run `./scripts/dev.ps1 up`, `./scripts/dev.ps1 seed`, and so
 on. Plain Compose works too: `docker compose up -d --build`.
 
+**Prebuilt images.** Each release publishes the backend and dashboard images to GitHub
+Container Registry (`linux/amd64`), with an SBOM and signed build provenance. To run a
+release without building:
+
+```bash
+export VOICEOPS_BACKEND_IMAGE=ghcr.io/viditpawar/voiceops-backend:0.1.0
+export VOICEOPS_WEB_IMAGE=ghcr.io/viditpawar/voiceops-web:0.1.0
+docker compose pull migrate api worker web
+docker compose up -d --no-build
+```
+
+Check where an image came from with
+`gh attestation verify oci://ghcr.io/viditpawar/voiceops-backend:0.1.0 --owner viditpawar`.
+
 | | |
 |---|---|
 | Dashboard | http://localhost:3000 |
@@ -223,6 +237,10 @@ PostgreSQL and ElasticMQ service containers, plus:
 - both container images, with a non-root check
 - dependency audits and a secret scan
 - `terraform fmt` and `validate`
+
+Pushing a version tag runs [.github/workflows/release.yml](.github/workflows/release.yml),
+which checks both images again and publishes them to GitHub Container Registry with an
+SBOM and build provenance. No workflow deploys anywhere.
 
 ## Project structure
 

@@ -90,7 +90,9 @@ Then:
 
 1. **Push images.** Log in to ECR and build `apps/backend` and `apps/web`, then push both
    with the tag you set as `image_tag` (for example the git SHA). ECR tags are immutable,
-   so every release needs a new tag.
+   so every release needs a new tag. Alternatively, copy a published release image
+   (`ghcr.io/viditpawar/voiceops-backend:<version>`, `...-web:<version>`) into ECR after
+   checking its provenance with `gh attestation verify`.
 
    ```bash
    aws ecr get-login-password | docker login --username AWS --password-stdin <account>.dkr.ecr.<region>.amazonaws.com
