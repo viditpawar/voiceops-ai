@@ -10,7 +10,7 @@ name: voiceops
 x-backend: &backend
   build:
     context: ./apps/backend
-  image: voiceops-backend:local
+  image: ${VOICEOPS_BACKEND_IMAGE:-voiceops-backend:local}
   env_file:
     - path: .env
       required: false
@@ -105,7 +105,7 @@ services:
   web:
     build:
       context: ./apps/web
-    image: voiceops-web:local
+    image: ${VOICEOPS_WEB_IMAGE:-voiceops-web:local}
     environment:
       BACKEND_URL: http://api:8000
       # Local demo only: the server-side proxy injects the admin token. See docs/threat-model.md.
