@@ -58,5 +58,5 @@ dashboard = {
     "panels": panels,
 }
 out = Path(__file__).resolve().parent.parent / "observability" / "grafana" / "dashboards" / "voiceops.json"
-out.write_text(json.dumps(dashboard, indent=2) + "\n", encoding="utf-8")
+out.write_text(json.dumps(dashboard, indent=2) + "\n", encoding="utf-8", newline="\n")
 print(f"wrote {out}")
